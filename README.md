@@ -18,6 +18,8 @@ A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no
 - Album art as your desktop wallpaper
 - Send playlists to older iPods
 - The Aqua Glass Edition skin, plus support for the HP and Dell skins
+- Visualizations up to 4k, 240FPS-Unlimited.
+- Much more. Figure it out.
 
 **E-mail needed for MusicBrainz and CD lookup:** enter your e-mail address under **Options ▸ Settings ▸ Encoding ▸ Your e-mail**. MusicBrainz and gnudb ask every program to give a contact address, so these lookups need one.
 
