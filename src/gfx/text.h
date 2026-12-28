@@ -14,6 +14,7 @@ void mm_text_metrics(mm_font *f, int *asc, int *desc);
 void mm_text_draw_base(mm_canvas *c, mm_font *f, const char *utf8, int x, int base, uint32_t color);
 void mm_text_draw(mm_canvas *c, mm_font *f, const char *utf8, mm_rect r,
                       int align, uint32_t color);
+void mm_text_draw_scrolled(mm_canvas *c, mm_font *f, const char *utf8, mm_rect r, int xoff, uint32_t color);
 void mm_text_draw_clip(mm_canvas *c, mm_font *f, const char *utf8, int x, int base, mm_rect clip, uint32_t color);
 void mm_text_draw_ex(mm_canvas *c, mm_font *f, const char *utf8, mm_rect r,
                          int align, uint32_t color, int underline_first);

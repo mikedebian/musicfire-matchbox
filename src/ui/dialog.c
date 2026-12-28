@@ -175,6 +175,8 @@ typedef struct {
     int lv;
     int clickable;
     int etop;
+    int cpos;
+    int escr;
     char **items; int nitems, sel;
     int tpos, tmin, tmax;
     struct tnode { char *label; int parent, depth, expanded, has_children; } *nodes;
@@ -190,6 +192,20 @@ typedef struct {
     uint32_t pcolor;
 } ctl;
 typedef struct { const ttpl *t; ctl *c; int n; } page;
+static size_t caret(const ctl *c);
+static mm_font *dfont(void);
+static int edit_scroll(ctl *k, const char *shown, size_t sp, int w)
+{
+    char pre[8192];
+    size_t l = sp < sizeof pre - 1 ? sp : sizeof pre - 1;
+    memcpy(pre, shown, l); pre[l] = 0;
+    int cx = mm_text_width(dfont(), pre), tw = mm_text_width(dfont(), shown);
+    if (cx - k->escr > w) k->escr = cx - w;
+    if (cx < k->escr) k->escr = cx;
+    if (k->escr > 0 && tw - k->escr < w) k->escr = tw - w > 0 ? tw - w : 0;
+    if (k->escr < 0) k->escr = 0;
+    return cx;
+}
 static int row_h(const ctl *k);
 #define HDR_H 17
 struct mm_dlg {
@@ -1053,8 +1069,12 @@ static void draw_ctl(mm_dlg *d, mm_canvas *c, int pi, ctl *k, int ox, int oy)
                 mask[m] = 0;
                 shown = mask;
             }
-            mm_text_draw(c, dfont(), shown, (mm_rect){ r.x + 4, r.y + 2, r.w - 6, r.h - 4 }, MM_ALIGN_LEFT, tc);
-            if (focus) vline(c, r.x + 4 + mm_text_width(dfont(), shown), r.y + 4, r.h - 8, TEXT);
+            size_t cp = caret(k), sp = cp;
+            if (shown != k->text) { size_t ch = 0; for (size_t q = 0; q < cp; q++) ch += (k->text[q] & 0xc0) != 0x80; sp = ch; }
+            mm_rect tr = { r.x + 4, r.y + 2, r.w - 6, r.h - 4 };
+            int cx = edit_scroll(k, shown, sp, tr.w - 1);
+            mm_text_draw_scrolled(c, dfont(), shown, tr, k->escr, tc);
+            if (focus) vline(c, tr.x + cx - k->escr, r.y + 4, r.h - 8, TEXT);
         }
         break;
     case K_PROGRESS: {
@@ -1205,8 +1225,15 @@ static void draw_ctl(mm_dlg *d, mm_canvas *c, int pi, ctl *k, int ox, int oy)
         arrow_down(c, b.x + b.w / 2 + pressed, b.y + b.h / 2 - 1 + pressed, k->enabled ? TEXT : SHADOW);
         const char *s = k->sel >= 0 && k->sel < k->nitems ? k->items[k->sel] : (k->t->style & 3) == 2 ? k->text : "";
         mm_rect tr = { r.x + 3, r.y + 3, r.w - bw - 7, r.h - 6 };
-        if (focus) { mm_fill(c, tr, SELBG); mm_text_draw(c, dfont(), s, (mm_rect){ tr.x + 1, tr.y, tr.w - 1, tr.h }, MM_ALIGN_LEFT, HILITE); }
-        else mm_text_draw(c, dfont(), s, (mm_rect){ tr.x + 1, tr.y, tr.w - 1, tr.h }, MM_ALIGN_LEFT, tc);
+        if ((k->t->style & 3) == 2 && focus) {
+            if (k->sel >= 0 && k->sel < k->nitems && strcmp(k->text, s)) { snprintf(k->text, sizeof k->text, "%s", s); k->cpos = 0; }
+            mm_rect er = { tr.x + 1, tr.y, tr.w - 1, tr.h };
+            size_t cp = caret(k);
+            int cx = edit_scroll(k, k->text, cp, er.w - 1);
+            mm_text_draw_scrolled(c, dfont(), k->text, er, k->escr, tc);
+            vline(c, er.x + cx - k->escr, tr.y + 1, tr.h - 2, TEXT);
+        } else if (focus) { mm_fill(c, tr, SELBG); mm_text_draw(c, dfont(), s, (mm_rect){ tr.x + 1, tr.y, tr.w - 1, tr.h }, MM_ALIGN_LEFT, HILITE); }
+        else { k->escr = 0; mm_text_draw(c, dfont(), s, (mm_rect){ tr.x + 1, tr.y, tr.w - 1, tr.h }, MM_ALIGN_LEFT, tc); }
         break;
     }
     case K_SCROLL: {
@@ -1435,6 +1462,21 @@ static int list_click(mm_dlg *d, ctl *c, int x, int y)
     c->lcur = i;
     return MM_DLGR_REDRAW | MM_DLGR_COMMAND | MM_DLGR_CHANGED;
 }
+static void edit_click(ctl *c, int x)
+{
+    if (c->t->style & 0x20) { c->cpos = 0; return; }
+    char pre[8192];
+    size_t n = strlen(c->text), best = 0;
+    int bestd = x < 0 ? -x : x;
+    for (size_t p = 0; p < n; ) {
+        do p++; while (p < n && (c->text[p] & 0xc0) == 0x80);
+        memcpy(pre, c->text, p); pre[p] = 0;
+        int w = mm_text_width(dfont(), pre), dd = w > x ? w - x : x - w;
+        if (dd < bestd) { bestd = dd; best = p; }
+        if (w > x) break;
+    }
+    c->cpos = (int)best + 1;
+}
 int mm_dlg_pointer(mm_dlg *d, int kind, int x, int y)
 {
     int r = MM_DLGR_NONE;
@@ -1479,6 +1521,14 @@ int mm_dlg_pointer(mm_dlg *d, int kind, int x, int y)
                 if (can && c->etop > g.n - g.vis) c->etop = g.n - g.vis;
                 return MM_DLGR_REDRAW;
             }
+            return MM_DLGR_REDRAW;
+        }
+        if ((c->kind == K_EDIT && !(c->t->style & 4)) ||
+            (c->kind == K_COMBO && (c->t->style & 3) == 2 && x - (ox + c->x) < c->w - 18)) {
+            if (c->kind == K_COMBO && c->sel >= 0 && c->sel < c->nitems) snprintf(c->text, sizeof c->text, "%s", c->items[c->sel]);
+            int tx = x - (ox + c->x) - 4 + c->escr;
+            if (c->kind == K_COMBO && d->pop_id == c->t->id) { d->pop_id = -2; edit_click(c, tx); return MM_DLGR_REDRAW | MM_DLGR_POPUP_CLOSE; }
+            edit_click(c, tx);
             return MM_DLGR_REDRAW;
         }
         if (c->kind == K_STATIC) {
@@ -1636,6 +1686,44 @@ static int list_key(mm_dlg *d, ctl *c, unsigned code, unsigned mods)
     }
     return MM_DLGR_REDRAW | MM_DLGR_COMMAND | MM_DLGR_CHANGED;
 }
+static size_t caret(const ctl *c)
+{
+    size_t n = strlen(c->text);
+    if (c->cpos <= 0 || (size_t)c->cpos - 1 > n) return n;
+    size_t p = (size_t)c->cpos - 1;
+    while (p > 0 && (c->text[p] & 0xc0) == 0x80) p--;
+    return p;
+}
+static size_t utf8_prev(const char *s, size_t p) { if (p) do p--; while (p && (s[p] & 0xc0) == 0x80); return p; }
+static size_t utf8_next(const char *s, size_t p) { if (s[p]) do p++; while (s[p] && (s[p] & 0xc0) == 0x80); return p; }
+static int edit_line_key(ctl *c, unsigned code, int ch, int numeric)
+{
+    size_t n = strlen(c->text), p = caret(c);
+    switch (code) {
+    case KEY_LEFT: c->cpos = (int)utf8_prev(c->text, p) + 1; return 1;
+    case KEY_RIGHT: c->cpos = (int)utf8_next(c->text, p) + 1; return 1;
+    case KEY_HOME: c->cpos = 1; return 1;
+    case KEY_END: c->cpos = 0; return 1;
+    case KEY_BACKSPACE:
+        if (!p) return 1;
+        { size_t q = utf8_prev(c->text, p); memmove(c->text + q, c->text + p, n - p + 1); c->cpos = (int)q + 1; }
+        return 2;
+    case KEY_DELETE:
+        if (p >= n) return 1;
+        { size_t q = utf8_next(c->text, p); memmove(c->text + p, c->text + q, n - q + 1); c->cpos = (int)p + 1; }
+        return 2;
+    default: break;
+    }
+    if (ch < 32 || (numeric && (ch < '0' || ch > '9'))) return 0;
+    char u[8] = "";
+    if (!mm_utf8_append(u, sizeof u, ch)) return 0;
+    size_t k = strlen(u);
+    if (n + k + 1 > sizeof c->text) return 1;
+    memmove(c->text + p + k, c->text + p, n - p + 1);
+    memcpy(c->text + p, u, k);
+    c->cpos = (int)(p + k) + 1;
+    return 2;
+}
 int mm_dlg_key(mm_dlg *d, unsigned code, unsigned mods, int ch)
 {
     if (code == KEY_ESC) return MM_DLGR_CANCEL;
@@ -1650,13 +1738,21 @@ int mm_dlg_key(mm_dlg *d, unsigned code, unsigned mods, int ch)
     if (c->kind == K_COMBO && (c->t->style & 3) == 2 && code != KEY_DOWN && code != KEY_UP) {
         size_t n = strlen(c->text);
         if (c->sel >= 0 && c->sel < c->nitems) snprintf(c->text, sizeof c->text, "%s", c->items[c->sel]), n = strlen(c->text);
-        if (code == KEY_BACKSPACE) { if (n) { do n--; while (n && (c->text[n] & 0xc0) == 0x80); c->text[n] = 0; } }
-        else if ((code == KEY_ENTER || code == KEY_KPENTER) && (c->t->style & 0x1004) == 0x1004 && n + 2 < sizeof c->text) { c->text[n] = '\n'; c->text[n + 1] = 0; c->etop = 1 << 20; }
-        else if (ch >= 32 && mm_utf8_append(c->text, sizeof c->text, ch)) {}
-        else return MM_DLGR_NONE;
+        (void)n;
+        int k = edit_line_key(c, code, ch, 0);
+        if (!k) return MM_DLGR_NONE;
+        if (k == 1) return MM_DLGR_REDRAW;
         c->sel = -1;
         for (int i = 0; i < c->nitems; i++) if (!strcmp(c->items[i], c->text)) { c->sel = i; break; }
         d->dirty = 1; d->cmd_page = fpi; d->cmd_id = c->t->id;
+        return MM_DLGR_REDRAW | MM_DLGR_CHANGED;
+    }
+    if (c->kind == K_EDIT && !(c->t->style & 4)) {
+        int k = edit_line_key(c, code, ch, (c->t->style & 0x2000) != 0);
+        if (!k) return MM_DLGR_NONE;
+        if (k == 1) return MM_DLGR_REDRAW;
+        d->dirty = 1;
+        d->cmd_page = fpi; d->cmd_id = c->t->id;
         return MM_DLGR_REDRAW | MM_DLGR_CHANGED;
     }
     if (c->kind == K_EDIT) {
@@ -1951,7 +2047,7 @@ int mm_dlg_popup_pointer(mm_dlg *d, int kind, int x, int y)
     if (kind == MM_PTR_UP && i >= 0 && i < k->nitems) {
         int changed = k->sel != i;
         k->sel = i;
-        if ((k->t->style & 3) == 2) snprintf(k->text, sizeof k->text, "%s", k->items[i]);
+        if ((k->t->style & 3) == 2) { snprintf(k->text, sizeof k->text, "%s", k->items[i]); k->cpos = 0; k->escr = 0; }
         d->pop_id = -2;
         if (changed) { d->dirty = 1; d->cmd_page = d->pop_page; d->cmd_id = k->t->id; }
         return MM_DLGR_REDRAW | MM_DLGR_POPUP_CLOSE | (changed ? MM_DLGR_CHANGED | MM_DLGR_COMMAND : 0);
@@ -1973,7 +2069,7 @@ void mm_dlg_set_text(mm_dlg *d, int page, int id, const char *s)
     ctl *c = find(d, page, id);
     if (!c) return;
     snprintf(c->text, sizeof c->text, "%s", s);
-    c->etop = 0;
+    c->etop = 0; c->cpos = 0; c->escr = 0;
     if (c->kind == K_COMBO && (c->t->style & 3) == 2) {
         c->sel = -1;
         for (int i = 0; i < c->nitems; i++) if (!strcasecmp(c->items[i], s)) { c->sel = i; break; }
@@ -1999,7 +2095,7 @@ void mm_dlg_combo_set_sel(mm_dlg *d, int page, int id, int sel)
     ctl *c = find(d, page, id);
     if (!c) return;
     c->sel = sel < c->nitems ? sel : -1;
-    if ((c->t->style & 3) == 2) snprintf(c->text, sizeof c->text, "%s", c->sel >= 0 ? c->items[c->sel] : "");
+    if ((c->t->style & 3) == 2) { snprintf(c->text, sizeof c->text, "%s", c->sel >= 0 ? c->items[c->sel] : ""); c->cpos = 0; c->escr = 0; }
 }
 int mm_dlg_track(const mm_dlg *d, int page, int id) { ctl *c = find(d, page, id); return c ? c->tpos : 0; }
 void mm_dlg_set_track(mm_dlg *d, int page, int id, int pos, int min, int max)

@@ -402,6 +402,14 @@ static void draw_run(mm_canvas *cv, mm_font *f, const char *s, int x, int base, 
         pen += adv;
     }
 }
+void mm_text_draw_scrolled(mm_canvas *cv, mm_font *f, const char *s, mm_rect r, int xoff, uint32_t color)
+{
+    if (!f || !s || !*s) return;
+    FT_Size_Metrics *m = &f->face->size->metrics;
+    int asc = (int)(m->ascender >> 6), desc = (int)(-m->descender >> 6);
+    int base = r.y + (r.h - (asc + desc) + 1) / 2 + asc;
+    draw_run(cv, f, s, r.x - xoff, base, r, color, 0);
+}
 void mm_text_draw(mm_canvas *cv, mm_font *f, const char *s, mm_rect r, int align, uint32_t color)
 {
     mm_text_draw_ex(cv, f, s, r, align, color, 0);
