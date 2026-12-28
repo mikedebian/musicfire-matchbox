@@ -32,9 +32,10 @@ A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no
 ## System requirements
 
 - A potato running Linux
-- A Wayland compositor or an X11 session
+- 64-96MB of RAM for the main application
+- A Wayland compositor or an X11 window manager
 - ALSA sound
-- Optional: a CD/DVD drive for ripping and burning, CUPS for printing, a StatusNotifierItem tray for QuickPlay
+- Optional: a CD/DVD drive for ripping and burning, CUPS for printing, a system tray for QuickPlay
 
 ## Packages
 
