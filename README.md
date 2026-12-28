@@ -2,6 +2,10 @@
 
 A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no Wine and contains none of the original program. Skins, dialogs and help pages are taken at build time from your own copy of the installer.
 
+
+![MusicFire Matchbox with the Aqua Glass skin](screenshots/mfmb.png)
+
+
 ## What's new compared to the original
 
 - Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV
