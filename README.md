@@ -87,3 +87,7 @@ Put these in `original/`. They are recognised by SHA-256, so the file names don'
 
 - Arch Linux: Labwc on Wayland, Openbox X11 window manager
 - Ubuntu 24.04: build and automated tests (Wayland and X11)
+
+## License
+
+GNU General Public License v3.0 or later. See `LICENSE`.
