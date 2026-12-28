@@ -59,7 +59,7 @@ Optional: Wine's fonts for the original dialog font (`wine` / `fonts-wine`), `cu
 
 ## Original files
 
-The installer can be found in software archives such as the Internet Archive. Search for mmatch60
+The installer can be found in software archives such as the Internet Archive. Search for `mmatch60`
 
 Put these in `original/`. They are recognised by SHA-256, so the file names don't matter.
 
