@@ -78,7 +78,7 @@ Put these in `original/`. They are recognised by SHA-256, so the file names don'
 
     ./configure              # or ./configure --prefix=/usr
     make -j$(nproc)
-    ./mfmb                   # run from the build folder
+    ./mfmb                   # run it without installing
     sudo make install        # optional; sudo make uninstall removes it
 
 `./configure` checks the packages and the original files, and ends with a summary of what this build includes. `mfmb` picks Wayland when it is available and X11 otherwise; `--backend=wayland` or `--backend=x11` forces one. Do not run it as root.
