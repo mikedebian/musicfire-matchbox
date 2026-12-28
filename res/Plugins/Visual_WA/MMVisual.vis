@@ -1,0 +1,7 @@
+[Visualization]
+Description=MusicMatch Visualization V1.0
+Engine=MMVisual
+Module0=Spectrometer
+Module1=Stereo Spectrometer
+Module2=Amazing Colors
+Module3=Dancing Stars

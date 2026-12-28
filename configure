@@ -1,0 +1,131 @@
+#!/bin/sh
+set -u
+cd "$(dirname "$0")"
+PREFIX=/usr/local
+for a; do
+    case $a in
+        --prefix=*) PREFIX=${a#*=} ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: ./configure [--prefix=DIR]   (default /usr/local)
+Checks the required packages and the original files in original/:
+  mmatch60.exe            required
+  mmskins.mmz             optional
+  HP_Musicmatch_Skin.zip  optional
+  Dell_*.mmz              optional (Dell's skins, see README.md)
+EOF
+            exit 0 ;;
+        *) echo "configure: unknown option $a (see --help)"; exit 2 ;;
+    esac
+done
+EXE_SUM=f4f400a76ae429840a44ab209741b6aeb9d6b32c2f3811cdd44af6162e632078
+SKINS_SUM=10227079d711ad161eb2936d397de6eb15a5ae44f14f3a34e3218425c4cc62d5
+HP_SUM=b49bb54726c05bda64ebc15c2b60804fe9514c81eeec9d22033506883367e888
+ORIG=$(pwd)/original
+errors=0
+err() { echo "  error: $*"; errors=$((errors + 1)); }
+echo "Packages:"
+command -v pkg-config >/dev/null || { echo "  error: pkg-config not found"; exit 1; }
+for p in $(sed -n 's/^PKGS *:= *//p' Makefile) wayland-protocols wayland-scanner; do
+    case $p in
+        xcb) hint=" (Arch: libxcb; Debian: libxcb1-dev)" ;;
+        xcb-shm|xcb-shape|xcb-render) hint=" (Arch: libxcb; Debian: lib${p}0-dev)" ;;
+        xcb-present|xcb-xkb) hint=" (Arch: libxcb; Debian: lib$p-dev)" ;;
+        xcb-cursor) hint=" (Arch: xcb-util-cursor; Debian: libxcb-cursor-dev)" ;;
+        xkbcommon-x11) hint=" (Arch: libxkbcommon-x11; Debian: libxkbcommon-x11-dev)" ;;
+        *) hint= ;;
+    esac
+    pkg-config --exists "$p" || err "$p not found$hint"
+done
+CC=${CC:-cc}
+command -v "$CC" >/dev/null || err "C compiler $CC not found"
+printf '#include <lame/lame.h>\nint main(void){return lame_init()==0;}\n' | "$CC" -x c -o /dev/null - -lmp3lame 2>/dev/null || err "LAME (lame/lame.h) not found"
+for t in 7z unshield wrestool icotool unzip python3; do command -v $t >/dev/null || err "$t not found"; done
+python3 -c 'import pefile' 2>/dev/null || err "Python module pefile not found"
+[ $errors -eq 0 ] && echo "  all found"
+sum() { sha256sum "$1" | cut -d' ' -f1; }
+find_orig() {
+    if [ -f "$ORIG/$1" ]; then
+        if [ "$(sum "$ORIG/$1")" = "$2" ]; then echo "$ORIG/$1"; else echo BAD; fi
+        return
+    fi
+    for f in "$ORIG"/*; do
+        case ${f##*/} in mmatch60.exe|mmskins.mmz|HP_Musicmatch_Skin.zip) continue ;; esac
+        [ -f "$f" ] && [ "$(sum "$f")" = "$2" ] && { echo "$f"; return; }
+    done
+}
+rm -rf .orig; mkdir -p .orig
+link_orig() { ln -s "$1" ".orig/$2"; echo ".orig/$2"; }
+echo "Original files ($ORIG):"
+EXE=$(find_orig mmatch60.exe $EXE_SUM)
+case $EXE in
+    "") err "mmatch60.exe is missing: place it in $ORIG/" ;;
+    BAD) err "original/mmatch60.exe is not the MusicMatch Jukebox 6.0 (6.00.4044) installer"; EXE= ;;
+    *) echo "  installer 6.00.4044: ${EXE#$ORIG/}" ;;
+esac
+SKINS=$(find_orig mmskins.mmz $SKINS_SUM)
+case $SKINS in
+    "") echo "  mmskins.mmz: not present (optional)" ;;
+    BAD) err "original/mmskins.mmz is not the MusicMatch Jukebox 6.0 skin pack"; SKINS= ;;
+    *) echo "  skin pack: ${SKINS#$ORIG/}" ;;
+esac
+HP=$(find_orig HP_Musicmatch_Skin.zip $HP_SUM)
+case $HP in
+    "") echo "  HP_Musicmatch_Skin.zip: not present (optional)" ;;
+    BAD) err "original/HP_Musicmatch_Skin.zip is not the expected HP skin"; HP= ;;
+    *) echo "  HP skin: ${HP#$ORIG/}" ;;
+esac
+EXTRA_PACKS="Dell_Cobalt.mmz a42a786212df02a4dafe0995408cf702f81adc7e2985ac5ab995f4965dd1096d Dell_Cobalt
+Dell_Neon.mmz 59739b9b6ff993bd06b83a470cf688855cc83d6e828d609c02d3b29db38cac39 Dell_Neon
+Dell_Tungsten.mmz 843ed551de425d08517a31cccb89e7ee94aa0a38ba88b3f23396495d1669e2d2 Dell_Tungsten
+Dell_Neutronium.mmz 18bec9e618c75d39a8cafeaef7c88d4acabe65e3f1b7aeb39e933b1dafb26ff9 Dell_Neutronium
+Dell_Phaze_1.mmz 3615c6a33a01da251cf8f7ee45b48d48d36d891af6a11a86a8fbb77fde18c860 Dell_Phaze1"
+EXTRA= nextra=0
+while read -r name xsum folder; do
+    f=$(find_orig "$name" "$xsum")
+    case $f in
+        "") ;;
+        BAD) err "original/$name is not the expected skin pack (SHA-256 differs)" ;;
+        *) echo "  OEM skin pack $folder: ${f#$ORIG/}"; EXTRA="$EXTRA $(link_orig "$f" "$name")=$folder"; nextra=$((nextra + 1)) ;;
+    esac
+done <<EOF_PACKS
+$EXTRA_PACKS
+EOF_PACKS
+yn() { [ "$1" = 1 ] && echo yes || echo no; }
+row() { printf '  %-36s %s\n' "$1:" "$2"; }
+have_wlr=0; pkg-config --exists wlr-protocols && have_wlr=1
+have_gpod=0; pkg-config --exists libgpod-1.0 glib-2.0 && have_gpod=1
+have_rio=0; printf '#include <sys/types.h>\n#include <rio.h>\nint main(void){return return_type_rio(0);}\n' | "${CC:-cc}" -x c -o /dev/null - -lrioutil 2>/dev/null && have_rio=1
+have_lilv=0; pkg-config --exists lilv-0 lv2 && have_lilv=1
+have_cups=0; { ldconfig -p 2>/dev/null | grep -q 'libcups\.so\.2'; } && have_cups=1
+have_secret=0; command -v secret-tool >/dev/null && have_secret=1
+have_open=0; command -v xdg-open >/dev/null && have_open=1
+have_oga=0; for d in $(echo "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' ' '); do [ -f "$d/sounds/freedesktop/stereo/complete.oga" ] && have_oga=1; done
+echo
+echo "Summary:"
+row "Wayland" "$(pkg-config --exists wayland-client wayland-cursor wayland-protocols wayland-scanner xkbcommon && echo yes || echo 'no (required): see the errors above')"
+row "X11" "$(pkg-config --exists xcb xcb-shm xcb-shape xcb-present xcb-render xcb-xkb xkbcommon-x11 xcb-cursor && echo yes || echo 'no (required): see the errors above')"
+row "Always on Top (Wayland)" "$([ $have_wlr = 1 ] && echo yes || echo 'no: install wlr-protocols (Arch: wlr-protocols)')"
+row "Send to Device: iPod" "$([ $have_gpod = 1 ] && echo yes || echo 'no: install libgpod (Arch: libgpod; Debian/Ubuntu: libgpod-dev)')"
+row "Send to Device: Rio 600 / psa[play" "$([ $have_rio = 1 ] && echo yes || echo 'no: needs librioutil (not packaged by Arch or Ubuntu)')"
+row "Sound Enhancement (LV2 effects)" "$([ $have_lilv = 1 ] && echo yes || echo 'no: install lilv and lv2 (Arch: lilv lv2; Debian/Ubuntu: liblilv-dev lv2-dev)')"
+row "Original skin pack (23 skins)" "$(case ${SKINS:-} in ''|BAD) echo 'no: place mmskins.mmz in original/' ;; *) echo yes ;; esac)"
+row "OEM skin packs (Dell)" "$nextra of 5$([ $nextra -lt 5 ] && echo ': place the .mmz files in original/')"
+row "HP skin" "$(case ${HP:-} in ''|BAD) echo 'no: place HP_Musicmatch_Skin.zip in original/' ;; *) echo yes ;; esac)"
+row "Aqua Glass Edition skin" "yes (built in)"
+echo "  At run time (found now; used when there):"
+row "Printing" "$([ $have_cups = 1 ] && echo yes || echo 'no: install CUPS (Arch: libcups; Debian/Ubuntu: libcups2)')"
+row "Keyring for lyrics provider keys" "$([ $have_secret = 1 ] && echo yes || echo 'no: install secret-tool (Arch: libsecret; Debian/Ubuntu: libsecret-tools)')"
+row "Opening web links" "$([ $have_open = 1 ] && echo yes || echo 'no: install xdg-utils')"
+row "Recording done sound" "$([ $have_oga = 1 ] && echo 'yes (sound theme)' || echo 'a built-in chime; for the theme sound install sound-theme-freedesktop')"
+echo
+if [ $errors -gt 0 ]; then
+    echo "configure: $errors problem(s); see README.md"
+    rm -f config.mk
+    exit 1
+fi
+case $EXE in ""|BAD) ;; *) EXE=$(link_orig "$EXE" mmatch60.exe) ;; esac
+case ${SKINS:-} in ""|BAD) ;; *) SKINS=$(link_orig "$SKINS" mmskins.mmz) ;; esac
+case ${HP:-} in ""|BAD) ;; *) HP=$(link_orig "$HP" HP_Musicmatch_Skin.zip) ;; esac
+printf 'PREFIX := %s\nORIG_EXE := %s\nORIG_SKINS := %s\nORIG_HP := %s\nORIG_EXTRA :=%s\n' "$PREFIX" "$EXE" "$SKINS" "$HP" "$EXTRA" > config.mk
+echo "configure: done; now run make"

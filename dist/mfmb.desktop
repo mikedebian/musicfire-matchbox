@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MusicFire Matchbox
+Comment=Play, record and organize music
+Exec=mfmb %F
+Icon=mfmb
+Terminal=false
+Categories=AudioVideo;Audio;Player;Recorder;
+MimeType=audio/mpeg;audio/x-mp3;audio/mp3;audio/x-mpegurl;audio/mpegurl;audio/x-ms-wma;video/x-ms-asf;audio/x-ms-asx;video/x-ms-asx;audio/x-scpls;x-content/audio-cdda;audio/flac;audio/x-flac;audio/x-vorbis+ogg;audio/vorbis;audio/x-vorbis;audio/ogg;audio/x-opus+ogg;audio/opus;audio/x-wav;

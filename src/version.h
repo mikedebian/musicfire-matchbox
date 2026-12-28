@@ -1,0 +1,12 @@
+#ifndef MMJB_VERSION_H
+#define MMJB_VERSION_H
+#define MMJB_ORIGINAL_VERSION "6.00.4044"
+#define MMJB_NATIVE_REVISION 104
+#define MMJB_STR_(x) #x
+#define MMJB_STR(x) MMJB_STR_(x)
+#define MMJB_VERSION MMJB_ORIGINAL_VERSION ".R" MMJB_STR(MMJB_NATIVE_REVISION)
+#define MMJB_PRODUCT "MusicFire Matchbox"
+#ifndef MMJB_CONTACT_URL
+#define MMJB_CONTACT_URL ""
+#endif
+#endif

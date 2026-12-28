@@ -1,0 +1,8 @@
+/.orig/
+/build/
+/config.mk
+/data/
+/mfmb
+/mfmb_tray
+/original/*
+!/original/.gitkeep
