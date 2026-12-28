@@ -72,14 +72,35 @@ static void load(track *t)
     copy_x(&t->xorig, &t->x);
     t->state = access(t->path, W_OK) ? ST_RO : ST_OK;
 }
+static char **g_xgenre; static int g_nxgenre;
+void mm_tagedit_set_genres(const char *const *g, int n)
+{
+    for (int i = 0; i < g_nxgenre; i++) free(g_xgenre[i]);
+    free(g_xgenre); g_xgenre = NULL; g_nxgenre = 0;
+    if (n <= 0 || !(g_xgenre = calloc((size_t)n, sizeof *g_xgenre))) return;
+    for (int i = 0; i < n; i++) if (g[i] && *g[i] && (g_xgenre[g_nxgenre] = strdup(g[i]))) g_nxgenre++;
+}
 static void fill_combo(mm_dlg *d, int page, int id, const char *list, int sort)
 {
-    const char *it[256]; int n = 0;
-    for (int i = 0; n < 256; i++) { const char *s = mm_param_item(list, i); if (!s) break; it[n++] = s; }
+    const char **it = NULL; int n = 0, cap = 0;
+    for (int i = 0; ; i++) {
+        const char *s = mm_param_item(list, i);
+        if (!s) break;
+        if (n == cap) { cap = cap ? cap * 2 : 64; const char **t = realloc(it, (size_t)cap * sizeof *it); if (!t) break; it = t; }
+        it[n++] = s;
+    }
+    for (int k = 0; !strcmp(list, "Genre") && k < g_nxgenre; k++) {
+        int dup = 0;
+        for (int i = 0; i < n && !dup; i++) dup = !strcasecmp(it[i], g_xgenre[k]);
+        if (dup) continue;
+        if (n == cap) { cap = cap ? cap * 2 : 64; const char **t = realloc(it, (size_t)cap * sizeof *it); if (!t) break; it = t; }
+        it[n++] = g_xgenre[k];
+    }
     if (sort)
         for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if (strcasecmp(it[j], it[i]) < 0) { const char *x = it[i]; it[i] = it[j]; it[j] = x; }
     mm_dlg_combo_clear(d, page, id);
     for (int i = 0; i < n; i++) mm_dlg_combo_add(d, page, id, it[i]);
+    free(it);
 }
 static void set_combo(mm_dlg *d, int page, int id, const char *list, const char *value)
 {

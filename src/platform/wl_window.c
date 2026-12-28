@@ -87,6 +87,8 @@ struct mm_wl {
     struct wl_keyboard *kbd;
     struct wl_surface *kfocus;
     uint32_t mods;
+    int32_t rep_rate, rep_delay;
+    uint32_t rep_key; int rep_on; long long rep_next;
     struct xkb_context *xkb; struct xkb_keymap *xkm; struct xkb_state *xks;
     struct xdg_wm_base *wm;
     struct zxdg_decoration_manager_v1 *decoman;
@@ -1045,7 +1047,7 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int fd, uint3
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys)
 { (void)k; (void)s; (void)keys; ((mm_wl *)d)->kfocus = sf; }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf)
-{ (void)k; (void)s; (void)sf; ((mm_wl *)d)->mods = 0; }
+{ (void)k; (void)s; (void)sf; ((mm_wl *)d)->mods = 0; ((mm_wl *)d)->rep_on = 0; }
 static int key_char(unsigned code, int shift)
 {
     static const char *row[][2] = {
@@ -1086,11 +1088,15 @@ static uint32_t special_key(xkb_keysym_t sym, uint32_t key)
     }
     return key == KEY_ESC || key == KEY_ENTER || key == KEY_BACKSPACE || key == KEY_TAB ? KEY_RESERVED : key;
 }
-static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st)
+static long long mono_us(void)
 {
-    (void)k; (void)s; (void)t;
-    mm_wl *wl = d;
-    if (st != WL_KEYBOARD_KEY_STATE_PRESSED || !wl->base.cb.key) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+static void key_deliver(mm_wl *wl, uint32_t key)
+{
+    if (!wl->base.cb.key) return;
     for (int i = 0; i < MM_WS_MAX_WIN; i++)
         if (wl->win[i].open && wl->win[i].surf == wl->kfocus) {
             unsigned mods = wlb_modifiers(&wl->base);
@@ -1105,6 +1111,30 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32
             return;
         }
 }
+static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st)
+{
+    (void)k; (void)s; (void)t;
+    mm_wl *wl = d;
+    if (st != WL_KEYBOARD_KEY_STATE_PRESSED) {
+        if (wl->rep_on && wl->rep_key == key) wl->rep_on = 0;
+        return;
+    }
+    wl->rep_on = 0;
+    key_deliver(wl, key);
+    if (wl->rep_rate > 0 && wl->xkm && xkb_keymap_key_repeats(wl->xkm, key + 8)) {
+        wl->rep_on = 1; wl->rep_key = key;
+        wl->rep_next = mono_us() + (long long)wl->rep_delay * 1000;
+    }
+}
+static void key_repeat_tick(mm_wl *wl)
+{
+    if (!wl->rep_on) return;
+    long long now = mono_us();
+    if (now < wl->rep_next) return;
+    long long step = 1000000 / wl->rep_rate;
+    wl->rep_next = wl->rep_next + step > now ? wl->rep_next + step : now + step;
+    key_deliver(wl, wl->rep_key);
+}
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lck, uint32_t grp)
 {
     (void)k; (void)s;
@@ -1113,7 +1143,12 @@ static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uin
     if (wl->xks) xkb_state_update_mask(wl->xks, dep, lat, lck, 0, 0, grp);
 }
 static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay)
-{ (void)d; (void)k; (void)rate; (void)delay; }
+{
+    (void)k;
+    mm_wl *wl = d;
+    wl->rep_rate = rate; wl->rep_delay = delay;
+    if (rate <= 0) wl->rep_on = 0;
+}
 static const struct wl_keyboard_listener kbd_listener = { k_keymap, k_enter, k_leave, k_key, k_mods, k_repeat };
 static unsigned wlb_modifiers(mm_ws *ws_)
 {
@@ -1216,6 +1251,7 @@ static const mm_ws_ops wl_ops;
 mm_ws *mm_ws_wayland_open(int w, int h, const char *title, const char *app_id, mm_ws_callbacks cb)
 {
     mm_wl *wl = calloc(1, sizeof *wl);
+    if (wl) { wl->rep_rate = 25; wl->rep_delay = 600; }
     wl->base.ops = &wl_ops;
     wl->base.cb = cb; wl->app_id = app_id;
     wl->dpy = wl_display_connect(NULL);
@@ -1244,6 +1280,7 @@ static int wlb_loop_prepare(mm_ws *ws_)
     while (wl_display_prepare_read(wl->dpy) != 0)
         wl_display_dispatch_pending(wl->dpy);
     wl_display_flush(wl->dpy);
+    if (wl->rep_on && (!wl->base.wake_us || wl->rep_next < wl->base.wake_us)) wl->base.wake_us = wl->rep_next;
     return wl_display_get_fd(wl->dpy);
 }
 static int wlb_loop_dispatch(mm_ws *ws_, int readable)
@@ -1252,7 +1289,9 @@ static int wlb_loop_dispatch(mm_ws *ws_, int readable)
     if (readable) {
         if (wl_display_read_events(wl->dpy) < 0) return -1;
     } else wl_display_cancel_read(wl->dpy);
-    return wl_display_dispatch_pending(wl->dpy) < 0 ? -1 : 0;
+    if (wl_display_dispatch_pending(wl->dpy) < 0) return -1;
+    key_repeat_tick(wl);
+    return 0;
 }
 static void wlb_vis_close(mm_ws *ws_);
 static void wlb_destroy(mm_ws *ws_)

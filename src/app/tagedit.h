@@ -9,6 +9,7 @@ typedef struct {
     void (*written)(void *user, const char *path);
 } mm_tagedit_cb;
 mm_tagedit *mm_tagedit_new(char **paths, int n, int write_v1, int write_v2, mm_tagedit_cb cb);
+void mm_tagedit_set_genres(const char *const *g, int n);
 void mm_tagedit_free(mm_tagedit *t);
 mm_dlg *mm_tagedit_dialog(mm_tagedit *t);
 enum { MM_TE_REDRAW = 1, MM_TE_CLOSE = 2, MM_TE_FIND_ART = 4, MM_TE_COPY_ART = 8, MM_TE_PASTE_ART = 16,

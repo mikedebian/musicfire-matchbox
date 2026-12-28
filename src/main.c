@@ -2420,6 +2420,19 @@ static void lib_edit_tags(mm_ws *ws, int pl)
     if (!n) { free(p); if (g_te_skipped) msgbox(NULL, "MusicFire Matchbox", nofile); return; }
     modal_close_all(ws);
     mm_tagedit_cb cb = { NULL, te_album, te_written };
+    {
+        const char **gl = malloc((size_t)(g_lib->n + 1) * sizeof *gl);
+        int ng = 0;
+        for (int i = 0; gl && i < g_lib->n; i++) {
+            const char *gv = g_lib->t[i].tag.genre;
+            if (g_lib->t[i].cd || !gv[0]) continue;
+            int dup = 0;
+            for (int k = 0; k < ng && !dup; k++) dup = !strcasecmp(gl[k], gv);
+            if (!dup) gl[ng++] = gv;
+        }
+        mm_tagedit_set_genres(gl, ng);
+        free(gl);
+    }
     g_te = mm_tagedit_new(p, n, mm_opt_int(130, 1217), mm_opt_int(130, 1216), cb);
     free_paths(p, n);
     if (!g_te) return;
