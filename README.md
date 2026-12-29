@@ -3,12 +3,12 @@
 A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no Wine and contains none of the original program. Skins, dialogs and help pages are taken at build time from your own copy of the installer.
 
 
-![MusicFire Matchbox with the Aqua Glass skin](screenshots/mfmb.png)
+![MusicFire Matchbox with the default skin](screenshots/mmjb.png)
 
 
 ## What's new compared to the original
 
-- Added a new skin (Aqua) alongside the original
+- Added a new skin (Aqua) alongside the original. See below!
 - Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV
 - Super Tagging: fills in missing track details from MusicBrainz, showing every change before it is saved
 - Album art and the ONLINE pages come from MusicBrainz
@@ -20,9 +20,11 @@ A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no
 - Send playlists to older iPods
 - The Aqua Glass Edition skin, plus support for the HP and Dell skins
 - Visualizations up to 4k, 240FPS-Unlimited.
-- Much more. Figure it out.
+- Much more.
 
 **E-mail needed for MusicBrainz and CD lookup:** enter your e-mail address under **Options ▸ Settings ▸ Encoding ▸ Your e-mail**. MusicBrainz and gnudb ask every program to give a contact address, so these lookups need one.
+
+![MusicFire Matchbox with the Aqua Glass skin](screenshots/mfmb.png)
 
 ## Yet to be implemented
 
