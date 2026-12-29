@@ -245,7 +245,7 @@ static void run_dialog(int id, void (*init)(void))
     g_dialog = 0;
     if (g_sni) mm_sni_menu_changed(g_sni);
 }
-static const int as_ids[MM_AS_COUNT] = { 1030, 1031, 1032, 1033, 1034, 9030, 9031, 9032 };
+static const int as_ids[MM_AS_COUNT] = { 1030, 1031, 1032, 1033, 1034, 9030, 9031, 9032, 9033 };
 static void types133(void)
 {
     static int done;
@@ -255,6 +255,7 @@ static void types133(void)
     mm_dlg_tpl_add(133, "ctl \"Button\" 9030 104 20 60 10 50010003 \"FLAC\"");
     mm_dlg_tpl_add(133, "ctl \"Button\" 9031 104 36 60 10 50010003 \"Ogg Vorbis\"");
     mm_dlg_tpl_add(133, "ctl \"Button\" 9032 104 52 60 10 50010003 \"Opus\"");
+    mm_dlg_tpl_add(133, "ctl \"Button\" 9033 104 68 60 10 50010003 \"Video Files\"");
 }
 static void init133(void)
 {

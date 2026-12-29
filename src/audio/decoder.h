@@ -25,4 +25,5 @@ int mm_cdda_parse(const char *path, char *dev, size_t n, int *track);
 typedef struct { const char *name, *short_name; const char *ext[4]; } mm_dec_format;
 const mm_dec_format *mm_decoder_formats(void);
 const mm_dec_format *mm_decoder_format_of(const char *path);
+int mm_decoder_is_video(const char *path);
 #endif

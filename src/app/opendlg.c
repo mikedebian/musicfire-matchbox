@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "../audio/decoder.h"
 #include "opendlg.h"
 #include "instance.h"
 #include "../gfx/bmp.h"
@@ -15,9 +16,12 @@ enum { IT_TRACK, IT_DIR, IT_UP, IT_PLAYLIST, IT_MSG, IT_VALUE };
 static const char *cat_name[] = { "All Tracks", "Albums", "Artists", "Genres", "Tempos", "Moods", "Situations", "Preferences" };
 #define NCAT 8
 static const char *type_name[] = { "All Song Files", "MP3 files (*.mp3)", "WAV files (*.wav)", "Windows Media files (*.wma)",
-                                   "Ogg Vorbis files (*.ogg)", "FLAC files (*.flac)", "Opus files (*.opus)", "Playlists (*.m3u, *.pls)" };
-static const char *type_ext[][3] = { { NULL }, { ".mp3", ".mp2" }, { ".wav" }, { ".wma" }, { ".ogg", ".oga" }, { ".flac" }, { ".opus" }, { ".m3u", ".m3u8", ".pls" } };
-#define NTYPE 8
+                                   "Ogg Vorbis files (*.ogg)", "FLAC files (*.flac)", "Opus files (*.opus)", "Playlists (*.m3u, *.pls)",
+                                   "MP4 files (*.mp4, *.m4v)", "Matroska files (*.mkv)", "WebM files (*.webm)", "Windows Media Video files (*.wmv, *.asf)",
+                                   "AVI files (*.avi)", "MPEG files (*.mpg, *.mpeg)", "QuickTime files (*.mov, *.qt)" };
+static const char *type_ext[][3] = { { NULL }, { ".mp3", ".mp2" }, { ".wav" }, { ".wma" }, { ".ogg", ".oga" }, { ".flac" }, { ".opus" }, { ".m3u", ".m3u8", ".pls" },
+                                     { ".mp4", ".m4v" }, { ".mkv" }, { ".webm" }, { ".wmv", ".asf" }, { ".avi" }, { ".mpg", ".mpeg" }, { ".mov", ".qt" } };
+#define NTYPE 15
 typedef struct { char *text, *path, *title, *artist; int ms, kind; } item;
 struct mm_opendlg {
     mm_dlg *d;
@@ -187,7 +191,8 @@ static void fill_computer(mm_opendlg *o)
         if (stat(p, &st)) continue;
         if (S_ISDIR(st.st_mode)) { dirs = realloc(dirs, (size_t)(nd + 1) * sizeof *dirs); dirs[nd++] = strdup(e->d_name); }
         else if (S_ISREG(st.st_mode)) {
-            int ok = o->type == 0 ? mm_lib_is_audio_file(e->d_name) || has_ext(e->d_name, type_ext[7]) : has_ext(e->d_name, type_ext[o->type]);
+            int ok = o->type == 0 ? mm_lib_is_audio_file(e->d_name) || mm_decoder_is_video(e->d_name) || has_ext(e->d_name, type_ext[7])
+                   : has_ext(e->d_name, type_ext[o->type]);
             if (ok) { files = realloc(files, (size_t)(nf + 1) * sizeof *files); files[nf++] = strdup(e->d_name); }
         }
     }

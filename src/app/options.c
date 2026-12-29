@@ -231,7 +231,7 @@ static void exclusive(mm_options *o, int dl, int id)
     size_t n = ours ? sizeof rec_radios / sizeof *rec_radios : sizeof fmt_radios / sizeof *fmt_radios;
     for (size_t k = 0; k < n; k++) mm_dlg_set_check(o->dlg, p, off[k], 0);
 }
-static const int gen_assoc[MM_AS_COUNT] = { 1243, 1245, 1347, 1244, 1390, 9150, 9151, 9152 };
+static const int gen_assoc[MM_AS_COUNT] = { 1243, 1245, 1347, 1244, 1390, 9150, 9151, 9152, 9153 };
 static void general_page_types(void)
 {
     static int done;
@@ -243,6 +243,14 @@ static void general_page_types(void)
     mm_dlg_tpl_add(135, "ctl \"Button\" 9150 205 15 66 10 50010003 \"FLAC\"");
     mm_dlg_tpl_add(135, "ctl \"Button\" 9151 205 26 66 10 50010003 \"Ogg Vorbis\"");
     mm_dlg_tpl_add(135, "ctl \"Button\" 9152 205 37 66 10 50010003 \"Opus\"");
+    mm_dlg_tpl_add(135, "ctl \"Button\" 9153 205 48 66 10 50010003 \"Video Files\"");
+    mm_dlg_tpl_set(135, -1, "Use MusicMatch", 9, 4, 267, 57, NULL);
+    static const struct { int id, x, y, w, h; } k[] = { { 1340, 15, 66, 92, 10 }, { 1341, 133, 66, 79, 10 }, { 1342, 15, 97, 94, 10 },
+        { 1343, 15, 108, 84, 10 }, { 1348, 134, 108, 103, 10 }, { 1431, 15, 140, 200, 12 }, { 1430, 15, 172, 208, 12 }, { 1203, 15, 184, 218, 14 } };
+    for (size_t i = 0; i < sizeof k / sizeof *k; i++) mm_dlg_tpl_move(135, k[i].id, k[i].x, k[i].y + 10, k[i].w, k[i].h);
+    static const struct { const char *t; int x, y, w, h; } g[] = { { "When double", 9, 54, 267, 27 }, { "When downloading", 9, 84, 267, 41 },
+        { "QuickPlay", 9, 129, 267, 27 }, { "Permission", 9, 161, 268, 49 }, { "* For details", 27, 198, 235, 8 } };
+    for (size_t i = 0; i < sizeof g / sizeof *g; i++) mm_dlg_tpl_set(135, -1, g[i].t, g[i].x, g[i].y + 10, g[i].w, g[i].h, NULL);
 }
 static void player_page_wallpaper(void)
 {

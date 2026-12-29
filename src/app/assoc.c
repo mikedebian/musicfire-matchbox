@@ -18,9 +18,10 @@ static const char *mimes[MM_AS_COUNT][6] = {
     { "audio/flac", "audio/x-flac", NULL },
     { "audio/x-vorbis+ogg", "audio/vorbis", "audio/x-vorbis", "audio/ogg", NULL },
     { "audio/x-opus+ogg", "audio/opus", NULL },
+    { "video/mp4", "video/x-matroska", "video/webm", "video/x-ms-wmv", "video/x-msvideo", NULL },
 };
 static const char *reg_keys[MM_AS_COUNT] = { "RegisterMP3", "RegisterM3U", "RegisterWMA", "RegisterCDPlayer", "RegisterPLS",
-                                             "RegisterFLAC", "RegisterOGG", "RegisterOpus" };
+                                             "RegisterFLAC", "RegisterOGG", "RegisterOpus", "RegisterVideo" };
 static void cfg(char *out, size_t n, const char *file)
 {
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");

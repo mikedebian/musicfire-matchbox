@@ -47,8 +47,21 @@ static void draw_art(mm_media *m, mm_canvas *c, mm_rect r)
     if (w < r.w || h < r.h) mm_fill(c, r, 0xff000000u);
     mm_blit(c, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, &m->scaled, 0, 0, w, h);
 }
+void mm_media_video_off(mm_media *m)
+{
+    if (m->video.px) mm_canvas_free(&m->video);
+    memset(&m->video, 0, sizeof m->video);
+    m->have_video = 0;
+}
+static void draw_video(mm_media *m, mm_canvas *c, mm_rect r)
+{
+    int w = m->video.w < r.w ? m->video.w : r.w, h = m->video.h < r.h ? m->video.h : r.h;
+    if (w < r.w || h < r.h) mm_fill(c, r, 0xff000000u);
+    mm_blit(c, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, &m->video, (m->video.w - w) / 2, (m->video.h - h) / 2, w, h);
+}
 void mm_media_render(mm_media *m, mm_canvas *c, mm_rect r, const mm_canvas *idle)
 {
+    if (m->have_video) { draw_video(m, c, r); return; }
     switch (m->mode) {
     case MM_MEDIA_VIS:
         if (m->vis && m->vis->render) { m->vis->render(m->vis, c, r); return; }

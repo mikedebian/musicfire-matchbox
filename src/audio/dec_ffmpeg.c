@@ -13,6 +13,7 @@ typedef struct {
     AVFrame *fr;
     int si, eof;
     int16_t *buf; int bufn, bufpos, bufcap;
+    int silent; long long pos;
 } ff_st;
 static int ff_fill(mm_decoder *d)
 {
@@ -43,6 +44,13 @@ static long ff_read(mm_decoder *d, int16_t *out, long frames)
 {
     ff_st *s = d->st;
     long got = 0;
+    if (s->silent) {
+        if (frames > d->total_frames - s->pos) frames = (long)(d->total_frames - s->pos);
+        if (frames < 0) frames = 0;
+        memset(out, 0, (size_t)frames * (size_t)d->channels * 2);
+        s->pos += frames;
+        return frames;
+    }
     while (got < frames) {
         if (s->bufpos >= s->bufn) {
             int r = ff_fill(d);
@@ -59,6 +67,7 @@ static long ff_read(mm_decoder *d, int16_t *out, long frames)
 static int ff_seek(mm_decoder *d, long long frame)
 {
     ff_st *s = d->st;
+    if (s->silent) { s->pos = frame; return 0; }
     AVStream *st = s->fmt->streams[s->si];
     int64_t ts = av_rescale_q(frame, (AVRational){ 1, d->rate }, st->time_base);
     if (av_seek_frame(s->fmt, s->si, ts, AVSEEK_FLAG_BACKWARD) < 0) return -1;
@@ -90,8 +99,20 @@ mm_decoder *mm_dec_ffmpeg_open(const char *path)
     ff_st *s = calloc(1, sizeof *s);
     if (avformat_open_input(&s->fmt, path, NULL, NULL) < 0) { free(s); return NULL; }
     const AVCodec *codec = NULL;
-    if (avformat_find_stream_info(s->fmt, NULL) < 0 ||
-        (s->si = av_find_best_stream(s->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0)) < 0 || !codec) goto fail;
+    if (avformat_find_stream_info(s->fmt, NULL) < 0) goto fail;
+    if ((s->si = av_find_best_stream(s->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0)) < 0 || !codec) {
+        if (av_find_best_stream(s->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0) < 0 || s->fmt->duration <= 0) goto fail;
+        mm_decoder *d = calloc(1, sizeof *d);
+        s->silent = 1;
+        d->rate = 44100; d->channels = 2;
+        d->total_frames = s->fmt->duration * d->rate / AV_TIME_BASE;
+        d->kbps = (int)(s->fmt->bit_rate / 1000);
+        meta(d->title, sizeof d->title, s->fmt->metadata, "title", NULL);
+        meta(d->artist, sizeof d->artist, s->fmt->metadata, "artist", "author");
+        d->read = ff_read; d->seek = ff_seek; d->close = ff_close;
+        d->st = s;
+        return d;
+    }
     s->cc = avcodec_alloc_context3(codec);
     avcodec_parameters_to_context(s->cc, s->fmt->streams[s->si]->codecpar);
     if (avcodec_open2(s->cc, codec, NULL) < 0) goto fail;

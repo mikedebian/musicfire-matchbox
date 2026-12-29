@@ -220,6 +220,15 @@ mm_decoder *mm_dec_mp3_open(const char *path)
     d->read = mp3_read; d->seek = mp3_seek; d->close = mp3_close;
     return d;
 }
+static const char *const k_ext[] = { ".asf", ".wm", ".wmv", ".avi", ".mpeg", ".mpg", ".mpe", ".m1v", ".mpv2", ".mp2v", ".qt",
+                                     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".ogv", ".3gp", NULL };
+int mm_decoder_is_video(const char *path)
+{
+    const char *e = strrchr(path, '.');
+    if (!e || strchr(e, '/')) return 0;
+    for (int i = 0; k_ext[i]; i++) if (!strcasecmp(e, k_ext[i])) return 1;
+    return 0;
+}
 static const mm_dec_format g_formats[] = {
     { "MP3", "MP3", { ".mp3", ".mp2", ".mp1", ".mpa" } },
     { "WMA", "WMA", { ".wma", ".asf" } },
@@ -250,7 +259,7 @@ mm_decoder *mm_decoder_open(const char *path)
         d = mm_dec_mp3_open(path);
     if (!d && ext && !strcasecmp(ext, ".ogg")) d = mm_dec_ogg_open(path);
     if (!d && ext && !strcasecmp(ext, ".flac")) d = mm_dec_flac_open(path);
-    if (!d && ext && (!strcasecmp(ext, ".wma") || !strcasecmp(ext, ".asf") || !strcasecmp(ext, ".opus")))
+    if (!d && ext && (!strcasecmp(ext, ".wma") || !strcasecmp(ext, ".asf") || !strcasecmp(ext, ".opus") || mm_decoder_is_video(path)))
         d = mm_dec_ffmpeg_open(path);
     if (!d) return NULL;
     if (!d->title[0] && !d->artist[0]) read_tags(d, path);

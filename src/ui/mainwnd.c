@@ -1388,6 +1388,18 @@ static void exec_command(mm_mainwnd *m, int id, mm_req *r)
     }
     do_action(m, &e, r);
 }
+mm_req mm_mainwnd_bar_menu(mm_mainwnd *m, int res)
+{
+    mm_req r = { 0 };
+    for (int i = 0; i < m->nels; i++)
+        if (m->els[i].act == MM_ACT_MENU && m->els[i].arg == res) { do_action(m, &m->els[i], &r); break; }
+    return r;
+}
+void mm_mainwnd_focus_list(mm_mainwnd *m, int which)
+{
+    m->pl_focus = which == 0;
+    m->grid_focus = which == 2;
+}
 mm_req mm_mainwnd_exec(mm_mainwnd *m, int id)
 {
     mm_req r = { 0 };

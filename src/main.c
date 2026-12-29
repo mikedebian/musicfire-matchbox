@@ -11,6 +11,7 @@
 #include "app/modal.h"
 #include "app/recorder.h"
 #include "app/update.h"
+#include "audio/video.h"
 #include "cd/cdmon.h"
 #include "app/library.h"
 #include "app/ddf.h"
@@ -241,7 +242,7 @@ static void apply_skin(mm_mainwnd *m, int dir, int pick)
     int n = skin_list(names, 128), cur;
     if (!n) return;
     for (cur = 0; cur < n && strcmp(names[cur], g_skin); cur++) {}
-    int next = pick > 0 ? (pick - 1 < n ? pick - 1 : cur)
+    int next = pick < 0 ? cur : pick > 0 ? (pick - 1 < n ? pick - 1 : cur)
              : dir > 0 ? (cur + 1 >= n ? 0 : cur + 1) : (cur - 1 < 0 ? n - 1 : cur - 1);
     if (next >= n) { for (int i = 0; i < n; i++) free(names[i]); return; }
     snprintf(p, sizeof p, "%s/Skins/%s", g_data, names[next]);
@@ -597,6 +598,38 @@ static int g_mute;
 static void audio_volume(double v) { if (g_audio) mm_audio_set_volume(g_audio, g_mute ? 0 : v); }
 static int g_first_play;
 static void arm_first_play(void) { g_first_play = 1; }
+static mm_video *g_video;
+static int vis_where(mm_rect *r);
+static mm_rect g_vis_place;
+static void video_paint(void *u, mm_canvas *c, mm_rect r) { (void)u; mm_media_render(&g_media, c, r, NULL); }
+static void video_end(mm_ws *ws, int idle)
+{
+    if (!g_video && !g_media.have_video) return;
+    mm_video_close(g_video); g_video = NULL;
+    mm_media_video_off(&g_media);
+    if (idle) mm_media_set_art(&g_media, NULL, NULL);
+    if (ws) { mm_ws_slot_timer(ws, MM_WS_SLOT_VIDEO, 0, NULL); mm_ws_redraw(ws); }
+}
+static void video_tick(void *u, mm_ws *ws)
+{
+    (void)u;
+    if (!g_video || !g_mw || !g_mw->playing || !g_audio) { video_end(ws, 1); return; }
+    mm_rect r;
+    int win = vis_where(&r) - 1;
+    mm_video_set(g_video, mm_audio_position(g_audio), !g_mw->paused, win >= 0 ? r.w : 0, win >= 0 ? r.h : 0);
+    if (win < 0 || !mm_video_take(g_video, &g_media.video)) return;
+    g_media.have_video = 1;
+    if (!mm_ws_can_update(ws, win)) return;
+    if (!mm_ws_update_rect(ws, win, r, video_paint, NULL)) mm_ws_redraw_win(ws, win);
+}
+static void video_begin(mm_ws *ws, const char *path)
+{
+    video_end(ws, 0);
+    if (!ws || !mm_decoder_is_video(path) || !(g_video = mm_video_open(path))) return;
+    mm_ws_vis_close(ws);
+    g_vis_place = (mm_rect){ 0, 0, 0, 0 };
+    mm_ws_slot_timer(ws, MM_WS_SLOT_VIDEO, 15, video_tick);
+}
 static void play_index(mm_mainwnd *m, mm_ws *ws, int idx)
 {
     g_preview = 0;
@@ -609,6 +642,7 @@ static void play_index(mm_mainwnd *m, mm_ws *ws, int idx)
             mm_audio_play(g_audio);
             mm_mainwnd_track_started(m, idx);
             art_for(m->tracks[idx].path);
+            video_begin(ws, m->tracks[idx].path);
             if (g_first_play && mm_opt_int(103, 1497) == 1 && strncmp(m->tracks[idx].path, "MMJB::", 6)) {
                 g_first_play = 0;
                 if (ws) media_open(ws, 1);
@@ -1100,7 +1134,7 @@ static int vis_present_floating(mm_ws *ws, mm_rect r);
 static void vis_done(void *u, mm_ws *ws)
 {
     (void)u;
-    if (!g_vis || !g_media_open) return;
+    if (!g_vis || !g_media_open || g_video) return;
     if (mm_visreg_fps() == MM_VIS_FPS_UNLIMITED || g_vis_want) {
         mm_rect r;
         if (vis_where(&r) - 1 == MM_WS_MEDIA_WIN) vis_present_floating(ws, r);
@@ -1143,7 +1177,7 @@ static void vis_tick(void *u, mm_ws *ws)
     (void)u;
     mm_rect r;
     int win = vis_where(&r) - 1;
-    if (!g_vis || win < 0) return;
+    if (!g_vis || win < 0 || g_video) return;
     if (win == MM_WS_MEDIA_WIN && vis_present_floating(ws, r)) return;
     if (!mm_ws_can_update(ws, win)) return;
     if (win != MM_WS_MEDIA_WIN) mm_vis_set_size(g_vis, 0, 0);
@@ -1206,6 +1240,7 @@ static void vis_start(mm_ws *ws)
 }
 static void vis_step(mm_ws *ws, int dir)
 {
+    if (g_video) return;
     mm_visplug pl[MM_VIS_MAXPLUG];
     int n = mm_visreg_scan(g_data, pl, MM_VIS_MAXPLUG);
     int p = -1, m = 0;
@@ -1223,7 +1258,7 @@ static void vis_step(mm_ws *ws, int dir)
     vis_start(ws);
     if (g_vdlg) mm_visdlg_refresh(g_vdlg, g_vis != NULL);
 }
-static void vis_toggle(mm_ws *ws) { if (g_vis) vis_stop(ws); else vis_start(ws); }
+static void vis_toggle(mm_ws *ws) { if (g_video) return; if (g_vis) vis_stop(ws); else vis_start(ws); }
 static void vis_skin_changed(mm_ws *ws) { if (g_vis) vis_start(ws); }
 static int vis_any_modal(void) { return g_modal || g_msg || g_ext; }
 static void vis_msg(mm_ws *ws, int ask, mm_dlg *d)
@@ -1304,8 +1339,8 @@ static void visdlg_result(mm_ws *ws, int res)
     int a = mm_visdlg_result(g_vdlg, res & ~MM_DLGR_POPUP, g_vis != NULL, &p);
     switch (a) {
     case MM_VISDLG_CLOSE: visdlg_close(ws); return;
-    case MM_VISDLG_START: vis_start(ws); break;
-    case MM_VISDLG_STOP: vis_stop(ws); break;
+    case MM_VISDLG_START: if (!g_video) vis_start(ws); break;
+    case MM_VISDLG_STOP: if (!g_video) vis_stop(ws); break;
     case MM_VISDLG_RESTART: vis_start(ws); break;
     case MM_VISDLG_GETNEW: vis_info(ws, "You have to do that manually."); break;
     case MM_VISDLG_DIRS:
@@ -4553,6 +4588,13 @@ static void on_key(void *u, mm_ws *ws, int win, unsigned code, unsigned mods, in
     if ((mods & MM_MOD_CTRL) && !(mods & MM_MOD_SHIFT) && code == 32 ) app_command(ws, 32902);
     if ((mods & MM_MOD_CTRL) && !(mods & MM_MOD_SHIFT) && code == 24 ) app_command(ws, 32797);
     if ((mods & MM_MOD_ALT) && (mods & MM_MOD_SHIFT) && (code == 105 || code == 106)) app_command(ws, code == 105 ? 32860 : 32861);
+    if (g_mw && ws) {
+        int alt = (mods & MM_MOD_ALT) && !(mods & (MM_MOD_CTRL | MM_MOD_SHIFT)), ctl = (mods & MM_MOD_CTRL) && !(mods & (MM_MOD_ALT | MM_MOD_SHIFT));
+        if (alt && (code == 104 || code == 109)) { apply(g_mw, ws, mm_mainwnd_exec(g_mw, code == 104 ? 32791 : 32792), 0); return; }
+        if (alt && (code == 24 || code == 35)) { apply(g_mw, ws, mm_mainwnd_bar_menu(g_mw, code == 24 ? 105 : 121), 0); return; }
+        if (ctl && code >= 63 && code <= 65) { mm_mainwnd_focus_list(g_mw, code - 63); if (code == 64 && g_rec) mm_ws_redraw_win(ws, MM_WS_RECORDER_WIN); mm_ws_redraw(ws); return; }
+        if ((!mods && code == 63) || (ctl && code == 19)) { mm_req q = { 0 }; q.skin_pick = -1; apply(g_mw, ws, q, 0); return; }
+    }
 }
 static void on_pointer(void *u, mm_ws *ws, int win, mm_ptr_kind k, int x, int y, uint32_t serial)
 {
