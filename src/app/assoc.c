@@ -9,7 +9,7 @@
 #define APP_ID "mfmb"
 #define APP_NAME "MusicFire Matchbox"
 #define DESKTOP APP_ID ".desktop"
-static const char *mimes[MM_AS_COUNT][6] = {
+static const char *mimes[MM_AS_COUNT][7] = {
     { "audio/mpeg", "audio/x-mp3", "audio/mp3", NULL },
     { "audio/x-mpegurl", "audio/mpegurl", NULL },
     { "audio/x-ms-wma", "video/x-ms-asf", "audio/x-ms-asx", "video/x-ms-asx", NULL },
@@ -18,7 +18,7 @@ static const char *mimes[MM_AS_COUNT][6] = {
     { "audio/flac", "audio/x-flac", NULL },
     { "audio/x-vorbis+ogg", "audio/vorbis", "audio/x-vorbis", "audio/ogg", NULL },
     { "audio/x-opus+ogg", "audio/opus", NULL },
-    { "video/mp4", "video/x-matroska", "video/webm", "video/x-ms-wmv", "video/x-msvideo", NULL },
+    { "video/mp4", "video/x-matroska", "video/matroska", "video/webm", "video/x-ms-wmv", "video/x-msvideo", NULL },
 };
 static const char *reg_keys[MM_AS_COUNT] = { "RegisterMP3", "RegisterM3U", "RegisterWMA", "RegisterCDPlayer", "RegisterPLS",
                                              "RegisterFLAC", "RegisterOGG", "RegisterOpus", "RegisterVideo" };
@@ -191,7 +191,8 @@ int mm_assoc_get(int t)
 }
 #define MIME_LIST "audio/mpeg;audio/x-mp3;audio/mp3;audio/x-mpegurl;audio/mpegurl;audio/x-ms-wma;video/x-ms-asf;" \
                   "audio/x-ms-asx;video/x-ms-asx;audio/x-scpls;x-content/audio-cdda;audio/flac;audio/x-flac;" \
-                  "audio/x-vorbis+ogg;audio/vorbis;audio/x-vorbis;audio/ogg;audio/x-opus+ogg;audio/opus;audio/x-wav;"
+                  "audio/x-vorbis+ogg;audio/vorbis;audio/x-vorbis;audio/ogg;audio/x-opus+ogg;audio/opus;audio/x-wav;" \
+                  "video/mp4;video/x-matroska;video/matroska;video/webm;video/x-ms-wmv;video/x-msvideo;"
 static void ensure_desktop(void)
 {
     const char *sys[] = { "/usr/share/applications/" DESKTOP, "/usr/local/share/applications/" DESKTOP };

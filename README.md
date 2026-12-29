@@ -12,6 +12,7 @@ A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no
 - Update the software from within MusicFire Matchbox.
 - Added a new skin (Aqua) alongside the original. See below!
 - Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV
+- Plays more video file types than the original did.
 - Super Tagging: fills in missing track details from MusicBrainz, showing every change before it is saved
 - Album art and the ONLINE pages come from MusicBrainz
 - CD names come from a freedb-compatible server such as gnudb
