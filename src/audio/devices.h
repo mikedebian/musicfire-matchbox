@@ -7,6 +7,7 @@ typedef struct { mm_device dev[MM_MAX_DEVICES]; int n; } mm_device_list;
 int mm_alsa_devices(mm_device_list *l);
 int mm_alsa_capture_devices(mm_device_list *l);
 int mm_alsa_candidates(const char *preferred, char out[][128], int max);
+int mm_alsa_select_input(const char *pcm, const char *input);
 typedef enum {
     MM_DISC_NO_DRIVE, MM_DISC_NO_ACCESS, MM_DISC_EMPTY, MM_DISC_NOT_READY,
     MM_DISC_DATA, MM_DISC_AUDIO, MM_DISC_ERROR

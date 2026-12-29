@@ -85,6 +85,11 @@ int mm_dlg_load(const char *path)
     fclose(f);
     return 0;
 }
+int mm_dlg_tpl_size(int id, int w, int h)
+{
+    for (int i = 0; i < g_ntpl; i++) if (g_tpl[i].id == id) { g_tpl[i].w = w; g_tpl[i].h = h; return 0; }
+    return -1;
+}
 int mm_dlg_tpl_replace(int id, const char *text)
 {
     ttpl *t = NULL;

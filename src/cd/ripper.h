@@ -13,6 +13,8 @@ typedef struct {
     char dev[256];
     int speed;
     int paranoia;
+    int analog;
+    char analog_input[32];
     int clip, clip_start_s, clip_len_s;
     int fade_in_s, fade_out_s;
     int offset_s;
@@ -33,7 +35,8 @@ enum {
     MM_RIP_EV_TRACK_FAIL,
     MM_RIP_EV_FINISHED,
     MM_RIP_EV_CANCELLED,
-    MM_RIP_EV_TRACK_NEW
+    MM_RIP_EV_TRACK_NEW,
+    MM_RIP_EV_ANALOG_RETRY
 };
 typedef struct {
     int kind, track, pct, speed_x10;

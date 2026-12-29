@@ -8,8 +8,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+static int card_has(const char *name, snd_pcm_stream_t dir)
+{
+    const char *c = strstr(name, "CARD="), *dv = strstr(name, "DEV=");
+    if (!c) return 1;
+    char card[64], ctlname[80];
+    snprintf(card, sizeof card, "%.*s", (int)strcspn(c + 5, ",:"), c + 5);
+    snprintf(ctlname, sizeof ctlname, "hw:CARD=%s", card);
+    snd_ctl_t *ctl;
+    if (snd_ctl_open(&ctl, ctlname, 0) < 0) return 0;
+    snd_pcm_info_t *info;
+    snd_pcm_info_alloca(&info);
+    snd_pcm_info_set_device(info, dv ? (unsigned)atoi(dv + 4) : 0);
+    snd_pcm_info_set_subdevice(info, 0);
+    snd_pcm_info_set_stream(info, dir);
+    int ok = snd_ctl_pcm_info(ctl, info) == 0;
+    snd_ctl_close(ctl);
+    return ok;
+}
 static void add_pcm(mm_device_list *l, const char *name, const char *desc)
 {
     if (l->n >= MM_MAX_DEVICES) return;
@@ -33,7 +52,7 @@ int mm_alsa_devices(mm_device_list *l)
                      ((strstr(name, "CARD=") && strncmp(name, "surround", 8) && strncmp(name, "hw:", 3) &&
                        strncmp(name, "dmix", 4) && strncmp(name, "dsnoop", 6)) ||
                       !strcmp(name, "pulse") || !strcmp(name, "pipewire") || !strcmp(name, "jack"));
-            if (ok) add_pcm(l, name, desc);
+            if (ok && card_has(name, SND_PCM_STREAM_PLAYBACK)) add_pcm(l, name, desc);
             free(name); free(desc); free(io);
         }
         snd_device_name_free_hint(hints);
@@ -54,6 +73,7 @@ int mm_alsa_devices(mm_device_list *l)
         }
         if (cid[0]) {
             snprintf(n, sizeof n, "plughw:CARD=%s,DEV=0", cid);
+            if (!card_has(n, SND_PCM_STREAM_PLAYBACK)) { free(id); free(lname); continue; }
             char d[256];
             snprintf(d, sizeof d, "%s (direct)", id ? id : cid);
             add_pcm(l, n, d);
@@ -61,6 +81,49 @@ int mm_alsa_devices(mm_device_list *l)
         free(id); free(lname);
     }
     return l->n;
+}
+static int name_is(const char *a, const char *b)
+{
+    while (*a == ' ') a++;
+    return !strncasecmp(a, b, strlen(b)) && (!a[strlen(b)] || a[strlen(b)] == ' ');
+}
+static int select_on_card(int card, const char *input)
+{
+    char hw[32];
+    snprintf(hw, sizeof hw, "hw:%d", card);
+    snd_mixer_t *mx;
+    if (snd_mixer_open(&mx, 0) < 0) return -1;
+    int r = -1;
+    if (snd_mixer_attach(mx, hw) == 0 && snd_mixer_selem_register(mx, NULL, NULL) == 0 && snd_mixer_load(mx) == 0) {
+        for (snd_mixer_elem_t *e = snd_mixer_first_elem(mx); e && r; e = snd_mixer_elem_next(e)) {
+            if (!snd_mixer_selem_is_active(e) || !snd_mixer_selem_is_enum_capture(e)) continue;
+            int n = snd_mixer_selem_get_enum_items(e);
+            for (int i = 0; i < n && r; i++) {
+                char it[64];
+                if (snd_mixer_selem_get_enum_item_name(e, (unsigned)i, sizeof it, it) == 0 && name_is(it, input))
+                    r = snd_mixer_selem_set_enum_item(e, SND_MIXER_SCHN_MONO, (unsigned)i) < 0 ? -1 : 0;
+            }
+        }
+        for (snd_mixer_elem_t *e = snd_mixer_first_elem(mx); e && r; e = snd_mixer_elem_next(e))
+            if (snd_mixer_selem_is_active(e) && snd_mixer_selem_has_capture_switch(e) && name_is(snd_mixer_selem_get_name(e), input))
+                r = snd_mixer_selem_set_capture_switch_all(e, 1) < 0 ? -1 : 0;
+    }
+    snd_mixer_close(mx);
+    return r;
+}
+int mm_alsa_select_input(const char *pcm, const char *input)
+{
+    const char *c = pcm ? strstr(pcm, "CARD=") : NULL;
+    if (c) {
+        char id[64];
+        snprintf(id, sizeof id, "%.*s", (int)strcspn(c + 5, ",:"), c + 5);
+        int card = snd_card_get_index(id);
+        return card < 0 ? -1 : select_on_card(card, input);
+    }
+    int card = -1;
+    while (snd_card_next(&card) == 0 && card >= 0)
+        if (select_on_card(card, input) == 0) return 0;
+    return -1;
 }
 int mm_alsa_capture_devices(mm_device_list *l)
 {
@@ -76,7 +139,7 @@ int mm_alsa_capture_devices(mm_device_list *l)
                      ((strstr(name, "CARD=") && strncmp(name, "surround", 8) && strncmp(name, "hw:", 3) &&
                        strncmp(name, "dmix", 4) && strncmp(name, "iec958", 6) && strncmp(name, "hdmi", 4)) ||
                       !strcmp(name, "pulse") || !strcmp(name, "pipewire") || !strcmp(name, "jack"));
-            if (ok) add_pcm(l, name, desc);
+            if (ok && card_has(name, SND_PCM_STREAM_CAPTURE)) add_pcm(l, name, desc);
             free(name); free(desc); free(io);
         }
         snd_device_name_free_hint(hints);

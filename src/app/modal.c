@@ -18,6 +18,7 @@
 #include "library.h"
 #include "convert.h"
 #include "../audio/decoder.h"
+#include "../audio/devices.h"
 #include <unistd.h>
 #include "opendlg.h"
 #include "instance.h"
@@ -37,6 +38,7 @@ struct mm_modal {
     mm_converter *conv; int conv_n, conv_done;
     long long *xcopy, *xwav;
     mm_opendlg *open;
+    mm_device_list cap;
     int choice;
     char order[8];
     int use[4];
@@ -167,6 +169,22 @@ static void open125(mm_modal *m)
     mm_dlg_set_text(m->dlg, 0, 1329, "2000"); mm_dlg_set_text(m->dlg, 0, 1330, "10");
     mm_dlg_set_track(m->dlg, 0, 1562, 16, 4, 22);
     mm_opt_load_page(m->dlg, 0, 125);
+    mm_alsa_capture_devices(&m->cap);
+    const char *cur = mm_settings_get_str("Hardware", "CaptureDevice");
+    int sel = 0, n = m->cap.n;
+    for (int i = 1; cur && *cur && i < n; i++) if (!strcmp(m->cap.dev[i].name, cur)) sel = i;
+    if (cur && *cur && !sel && n < MM_MAX_DEVICES) {
+        snprintf(m->cap.dev[n].name, sizeof m->cap.dev[n].name, "%s", cur);
+        snprintf(m->cap.dev[n].desc, sizeof m->cap.dev[n].desc, "%s", cur);
+        sel = n; m->cap.n = ++n;
+    }
+    for (int i = 0; i < n; i++) mm_dlg_combo_add(m->dlg, 0, 9121, m->cap.dev[i].desc);
+    mm_dlg_combo_set_sel(m->dlg, 0, 9121, sel);
+}
+static void ok125(mm_modal *m)
+{
+    int c = mm_dlg_combo_sel(m->dlg, 0, 9121);
+    mm_settings_set_str("Hardware", "CaptureDevice", c > 0 && c < m->cap.n ? m->cap.dev[c].name : "");
 }
 static int cmd125(mm_modal *m, int id)
 {
@@ -1169,6 +1187,7 @@ void mm_modal_ok(mm_modal *m)
     if (m->id == 123 || m->id == 166 || m->id == 175 || m->id == 171 || m->id == 176 || m->id == 205 || m->id == 172
         || m->id == 138 || m->id == 226 || m->id == 229 || m->id == 298) return;
     mm_opt_save_page(m->dlg, 0, m->id);
+    if (m->id == 125) ok125(m);
     if (m->id == 127) mm_settings_set_str("Settings", "127.order", m->order);
     mm_settings_save();
 }

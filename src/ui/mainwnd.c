@@ -569,7 +569,7 @@ static void render_playlist(mm_mainwnd *m, mm_canvas *c)
     if (lr) add_el(m, mm_rect_ltrb(c->w - lr->w, c->h - lr->h, c->w, c->h), "#pl_grip",
                    floating ? MM_EL_GRIP_VH : MM_EL_GRIP_H, MM_ACT_NONE, 0);
     if (m->pl_tab == MM_PL_CD) {
-        button(m, c, "PLS_CDDriveButton", win, pl0, 0, MM_ACT_APP_CMD, 39001);
+        button(m, c, "PLS_CDDriveButton", win, pl0, 0, MM_ACT_MENU, MM_MENU_DRIVES);
         button(m, c, "PLS_ShuffleButtonCD", win, pl0, 0, MM_ACT_SHUFFLE, MM_PL_CD);
         button(m, c, "PLS_RepeatButtonCD", win, pl0, m->repeat, MM_ACT_REPEAT, 0);
         return;
@@ -1239,6 +1239,7 @@ static void menu_prepare(mm_mainwnd *m, int res, mm_menu *mn)
     }
     menu_checks(m, res, mn);
 }
+static void menu_drives(mm_mainwnd *m, mm_menu *mn);
 static void open_menu(mm_mainwnd *m, mm_req *r, int res, int x, int y, int aw, int ah)
 {
     const mm_menu_res *mr = menu_res(res);
@@ -1247,6 +1248,7 @@ static void open_menu(mm_mainwnd *m, mm_req *r, int res, int x, int y, int aw, i
     m->nmenus = 1;
     mm_menu_from_def(&m->menus[0], mr->items, mr->n);
     menu_prepare(m, res, &m->menus[0]);
+    menu_drives(m, &m->menus[0]);
     mm_menu_layout(&m->menus[0]);
     m->menu_pend_level = -1;
     r->popup_close = 1;
@@ -1268,6 +1270,24 @@ static void menu_skins(mm_mainwnd *m, mm_menu *mn)
         snprintf(it->text, sizeof it->text, "%s", m->skins[i]);
         it->id = 100 + i;
         it->flags = MM_MI_RADIO | (i == m->cur_skin ? MM_MI_CHECKED : 0);
+    }
+}
+static void menu_drives(mm_mainwnd *m, mm_menu *mn)
+{
+    if (m->menu_res != MM_MENU_DRIVES) return;
+    mn->n = 0;
+    for (int i = 0; i < m->ndrives && i < MM_MENU_DRIVE_MAX; i++) {
+        mm_menu_item *it = &mn->items[mn->n++];
+        memset(it, 0, sizeof *it);
+        snprintf(it->text, sizeof it->text, "%s", m->drives[i]);
+        it->id = MM_MENU_DRIVE_FIRST + i;
+        it->flags = MM_MI_RADIO | (i == m->cur_drive ? MM_MI_CHECKED : 0);
+    }
+    if (!mn->n) {
+        mm_menu_item *it = &mn->items[mn->n++];
+        memset(it, 0, sizeof *it);
+        snprintf(it->text, sizeof it->text, "(no CD drive found)");
+        it->flags = MM_MI_GRAYED;
     }
 }
 static void menu_devices(mm_mainwnd *m, mm_menu *mn)
@@ -1500,6 +1520,8 @@ int mm_mainwnd_next_index(const mm_mainwnd *m, int dir)
 void mm_mainwnd_track_started(mm_mainwnd *m, int idx)
 {
     m->cur_track = idx;
+    for (int i = 0; i < m->ntracks; i++) m->tracks[i].sel = i == idx;
+    m->pl_anchor = m->pl_cursor = idx;
     m->playing = 1; m->paused = 0;
     const mm_track *t = &m->tracks[idx];
     snprintf(m->lcd_title, sizeof m->lcd_title, "%s", t->title);

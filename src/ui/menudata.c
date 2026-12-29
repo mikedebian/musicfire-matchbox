@@ -395,6 +395,9 @@ static const mm_menu_def menu_310[] = {
     { "&Visualizations", 0, 0, menu_310_3, sizeof menu_310_3 / sizeof menu_310_3[0] },
     { "Sound En&hancement", 0, 0, menu_310_4, sizeof menu_310_4 / sizeof menu_310_4[0] },
 };
+static const mm_menu_def menu_drives[] = {
+    { "", MM_MENU_DRIVE_FIRST, 0, NULL, 0 },
+};
 const mm_menu_res mm_menu_resources[] = {
     { 105, menu_105, sizeof menu_105 / sizeof menu_105[0] },
     { 109, menu_109, sizeof menu_109 / sizeof menu_109[0] },
@@ -411,5 +414,6 @@ const mm_menu_res mm_menu_resources[] = {
     { 301, menu_301, sizeof menu_301 / sizeof menu_301[0] },
     { 302, menu_302, sizeof menu_302 / sizeof menu_302[0] },
     { 310, menu_310, sizeof menu_310 / sizeof menu_310[0] },
+    { MM_MENU_DRIVES, menu_drives, sizeof menu_drives / sizeof menu_drives[0] },
     { 0, NULL, 0 }
 };

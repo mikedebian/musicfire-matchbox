@@ -7,6 +7,7 @@ int mm_dlg_tpl_add(int id, const char *ctl_line);
 int mm_dlg_tpl_move(int id, int ctl_id, int x, int y, int w, int h);
 int mm_dlg_tpl_set(int id, int ctl_id, const char *match, int x, int y, int w, int h, const char *text);
 int mm_dlg_tpl_replace(int id, const char *text);
+int mm_dlg_tpl_size(int id, int w, int h);
 typedef struct mm_dlg mm_dlg;
 mm_dlg *mm_sheet_new(const char *title, const int *page_ids, int npages);
 mm_dlg *mm_dlg_new(int id);

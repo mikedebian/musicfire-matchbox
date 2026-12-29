@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static const int page_ids[] = { 135, 103, 148, 130, 136, 9001, 9002 };
+static const int page_ids[] = { 135, 103, 148, 130, 136 };
 #define NPAGES (int)(sizeof page_ids / sizeof page_ids[0])
 static const struct { int dlg, ctl; const char *val; } defaults[] = {
     { 103, 1154, "5" }, { 103, 1155, "5" }, { 103, 1497, "1" },
@@ -22,8 +22,8 @@ static const struct { int dlg, ctl; const char *val; } defaults[] = {
     { 130, 1032, "1" },
     { 148, 1165, "50" }, { 148, 1166, "13" }, { 148, 1167, "16" },
     { 148, 1118, "0" }, { 148, 1120, "0" },
-    { 9002, 9140, "1" }, { 9002, 9142, "5" }, { 9002, 9145, "5" }, { 9002, 9147, "9" },
-    { 9002, 9131, "gnudb.gnudb.org" },
+    { 148, 9142, "5" }, { 148, 9145, "5" }, { 148, 9147, "9" },
+    { 136, 9131, "gnudb.gnudb.org" },
     { 127, 1106, "1" }, { 127, 1107, "1" }, { 127, 1103, "1" }, { 127, 1035, "1" }, { 127, 1104, "-" },
     { 125, 1014, "0" }, { 125, 1017, "0" }, { 125, 1023, "0" }, { 125, 1020, "0" },
     { 125, 1114, "1" }, { 125, 1118, "0" }, { 125, 1561, "0" }, { 125, 1562, "16" },
@@ -39,7 +39,7 @@ static const int col_check[6] = { 1027, 1029, 1032, 1033, 1034, 1068 };
 struct mm_options {
     mm_dlg *dlg;
     char warning[160];
-    mm_device_list snd, cd, cap;
+    mm_device_list snd, cd;
     mm_options_apply_fn apply;
     void *user;
 };
@@ -68,8 +68,28 @@ int mm_opt_system_managed(int dl, int id)
 {
     return dl == 125 && (id == 1113 || id == 1117 || id == 1026 || id == 1028 || id == 1031);
 }
+static void migrate_9002(void)
+{
+    static const struct { int dlg, ctl; } moved[] = {
+        { 148, 9141 }, { 148, 9142 }, { 148, 9144 }, { 148, 9145 }, { 148, 9146 }, { 148, 9147 },
+        { 136, 9131 }, { 136, 9132 } };
+    const char *use = mm_settings_get_str("Settings", "9002.9140");
+    int own = use && !atoi(use);
+    for (size_t i = 0; i < sizeof moved / sizeof *moved; i++) {
+        char from[32], to[32];
+        snprintf(from, sizeof from, "9002.%d", moved[i].ctl);
+        snprintf(to, sizeof to, "%d.%d", moved[i].dlg, moved[i].ctl);
+        const char *v = mm_settings_get_str("Settings", from);
+        if (!v) continue;
+        int radio = moved[i].ctl == 9141 || moved[i].ctl == 9144 || moved[i].ctl == 9146;
+        if (!mm_settings_get_str("Settings", to)) mm_settings_set_str("Settings", to, radio && !own ? "0" : v);
+        mm_settings_remove("Settings", from);
+    }
+    mm_settings_remove("Settings", "9002.9140");
+}
 void mm_opt_migrate(void)
 {
+    migrate_9002();
     const char *list = mm_settings_get_str("Settings", "DaeSpeedList");
     if (list && !strcmp(list, "original")) return;
     const char *v = get(125, 1116);
@@ -121,8 +141,8 @@ void mm_opt_track_range(int dl, int id, int *lo, int *hi)
         if (id == 1167) { *lo = 0; *hi = 17; }
     }
     if (dl == 125 && id == 1562) { *lo = 4; *hi = 22; }
-    if (dl == 9002 && id == 9142) { *lo = 0; *hi = 10; }
-    if (dl == 9002 && id == 9147) { *lo = 0; *hi = 13; }
+    if (dl == 148 && id == 9142) { *lo = 0; *hi = 10; }
+    if (dl == 148 && id == 9147) { *lo = 0; *hi = 13; }
 }
 const char *mm_options_sound_device(void)
 {
@@ -168,38 +188,12 @@ static void fill_cd(mm_options *o, int page, int id)
     }
     mm_dlg_combo_set_sel(o->dlg, page, id, sel < 0 ? 0 : sel);
 }
-static void fill_capture(mm_options *o, int page, int id)
-{
-    mm_dlg_combo_clear(o->dlg, page, id);
-    const char *cur = mm_settings_get_str("Hardware", "CaptureDevice");
-    int sel = 0, n = o->cap.n;
-    if (cur && *cur) {
-        sel = -1;
-        for (int i = 0; i < n; i++) if (!strcmp(o->cap.dev[i].name, cur)) sel = i;
-        if (sel < 0 && n < MM_MAX_DEVICES) { snprintf(o->cap.dev[n].name, sizeof o->cap.dev[n].name, "%s", cur); snprintf(o->cap.dev[n].desc, sizeof o->cap.dev[n].desc, "%s", cur); sel = n; o->cap.n = ++n; }
-    }
-    for (int i = 0; i < o->cap.n; i++) mm_dlg_combo_add(o->dlg, page, id, o->cap.dev[i].desc);
-    mm_dlg_combo_set_sel(o->dlg, page, id, sel < 0 ? 0 : sel);
-}
-static void status(mm_options *o)
-{
-    int hw = page_of(9001), s = mm_dlg_combo_sel(o->dlg, hw, 9101), c = mm_dlg_combo_sel(o->dlg, hw, 9111);
-    char t[300];
-    snprintf(t, sizeof t, "Device: %s", s > 0 && s < o->snd.n ? o->snd.dev[s].name : "automatic");
-    mm_dlg_set_text(o->dlg, hw, 9102, t);
-    if (c >= 0 && c < o->cd.n) snprintf(t, sizeof t, "%s: %s", o->cd.dev[c].name, mm_disc_state_text(mm_cd_state(o->cd.dev[c].name)));
-    else snprintf(t, sizeof t, "No optical drive was found (/dev/sr0, /dev/sr1, ...).");
-    mm_dlg_set_text(o->dlg, hw, 9112, t);
-}
 static void refresh_hw(mm_options *o)
 {
     mm_alsa_devices(&o->snd);
     mm_cd_drives(&o->cd);
-    fill_sound(o, page_of(9001), 9101); fill_sound(o, page_of(103), 1600);
-    fill_cd(o, page_of(9001), 9111); fill_cd(o, page_of(148), 1135);
-    mm_alsa_capture_devices(&o->cap);
-    fill_capture(o, page_of(9001), 9121);
-    status(o);
+    fill_sound(o, page_of(103), 1600);
+    fill_cd(o, page_of(148), 1135);
 }
 static void rec_labels(mm_options *o)
 {
@@ -218,27 +212,24 @@ static void rec_labels(mm_options *o)
     mm_dlg_enable(o->dlg, p, 1118, clip); mm_dlg_enable(o->dlg, p, 1120, clip);
     mm_dlg_enable(o->dlg, p, 1221, clip); mm_dlg_enable(o->dlg, p, 1222, clip);
     mm_dlg_enable(o->dlg, p, 1223, clip); mm_dlg_enable(o->dlg, p, 1224, clip);
-    int e = page_of(9002);
-    snprintf(t, sizeof t, "q%d", mm_dlg_track(o->dlg, e, 9142));
-    mm_dlg_set_text(o->dlg, e, 9143, t);
-    i = mm_dlg_track(o->dlg, e, 9147);
+    snprintf(t, sizeof t, "q%d", mm_dlg_track(o->dlg, p, 9142));
+    mm_dlg_set_text(o->dlg, p, 9143, t);
+    i = mm_dlg_track(o->dlg, p, 9147);
     snprintf(t, sizeof t, "%d kbps", mm_rec_opus_kbps[i < 0 ? 0 : i > 13 ? 13 : i]);
-    mm_dlg_set_text(o->dlg, e, 9148, t);
+    mm_dlg_set_text(o->dlg, p, 9148, t);
 }
 static const int rec_radios[] = { 1122, 1123, 1246, 1124, 1125, 1247, 1127, 1248, 1129, 1130, 1131 };
+static const int fmt_radios[] = { 9141, 9144, 9146 };
 static void exclusive(mm_options *o, int dl, int id)
 {
-    int rp = page_of(148), ep = page_of(9002);
-    if (dl == 9002 && id >= 9141 && id <= 9146 && mm_dlg_check(o->dlg, ep, id))
-        for (size_t k = 0; k < sizeof rec_radios / sizeof rec_radios[0]; k++) mm_dlg_set_check(o->dlg, rp, rec_radios[k], 0);
-    if (dl == 148)
-        for (size_t k = 0; k < sizeof rec_radios / sizeof rec_radios[0]; k++)
-            if (rec_radios[k] == id && mm_dlg_check(o->dlg, rp, id)) mm_dlg_set_check(o->dlg, ep, 9140, 1);
-    if (dl == 9002 && id == 9140 && mm_dlg_check(o->dlg, ep, 9140)) {
-        int any = 0;
-        for (size_t k = 0; k < sizeof rec_radios / sizeof rec_radios[0]; k++) any |= mm_dlg_check(o->dlg, rp, rec_radios[k]);
-        if (!any) mm_dlg_set_check(o->dlg, rp, 1123, 1);
-    }
+    if (dl != 148) return;
+    int p = page_of(148), ours = 0, theirs = 0;
+    for (size_t k = 0; k < sizeof fmt_radios / sizeof *fmt_radios; k++) ours |= fmt_radios[k] == id;
+    for (size_t k = 0; k < sizeof rec_radios / sizeof *rec_radios; k++) theirs |= rec_radios[k] == id;
+    if (!mm_dlg_check(o->dlg, p, id) || !(ours || theirs)) return;
+    const int *off = ours ? rec_radios : fmt_radios;
+    size_t n = ours ? sizeof rec_radios / sizeof *rec_radios : sizeof fmt_radios / sizeof *fmt_radios;
+    for (size_t k = 0; k < n; k++) mm_dlg_set_check(o->dlg, p, off[k], 0);
 }
 static const int gen_assoc[MM_AS_COUNT] = { 1243, 1245, 1347, 1244, 1390, 9150, 9151, 9152 };
 static void general_page_types(void)
@@ -301,6 +292,33 @@ void mm_opt_dialog_fixups(void)
     mm_dlg_tpl_move(125, 1028, 189, 106, 69, 12);
     mm_dlg_tpl_set(125, -1, "Max Mismatches", 144, 127, 54, 8, NULL);
     mm_dlg_tpl_move(125, 1031, 199, 125, 59, 12);
+    mm_dlg_tpl_add(125, "ctl \"Button\" -1 140 218 120 27 50000007 \"Recording Input\"");
+    mm_dlg_tpl_add(125, "ctl \"ComboBox\" 9121 146 228 108 100 50210003 \"\"");
+    mm_dlg_tpl_size(148, 279, 282);
+    mm_dlg_tpl_move(148, 1301, 7, 7, 165, 252);
+    mm_dlg_tpl_set(148, -1, "Recording Source", 7, 266, 58, 8, NULL);
+    mm_dlg_tpl_move(148, 1135, 72, 264, 101, 106);
+    static const char *const rec148[] = {
+        "ctl \"Button\" -1 12 211 155 45 50000007 \"Other Formats\"",
+        "ctl \"Button\" 9141 17 223 55 10 50020009 \"Ogg Vorbis\"",
+        "ctl \"Button\" 9144 17 234 47 10 50000009 \"FLAC\"",
+        "ctl \"Button\" 9146 17 245 47 10 50000009 \"Opus\"",
+        "ctl \"msctls_trackbar32\" 9142 86 223 43 10 50030014 \"\"",
+        "ctl \"Static\" 9143 131 224 32 8 50020002 \"\"",
+        "ctl \"ComboBox\" 9145 86 233 43 100 50210003 \"\"",
+        "ctl \"msctls_trackbar32\" 9147 86 245 43 10 50010014 \"\"",
+        "ctl \"Static\" 9148 131 246 32 8 50020002 \"\"",
+    };
+    for (size_t i = 0; i < sizeof rec148 / sizeof *rec148; i++) mm_dlg_tpl_add(148, rec148[i]);
+    static const char *const cddb136[] = {
+        "ctl \"Button\" -1 5 127 256 88 50000007 \"CD Lookup Server\"",
+        "ctl \"Static\" -1 13 142 70 8 50020000 \"CDDB server:\"",
+        "ctl \"Edit\" 9131 90 140 163 12 50810080 \"\"",
+        "ctl \"Static\" -1 13 160 70 8 50020000 \"Your e-mail:\"",
+        "ctl \"Edit\" 9132 90 158 163 12 50810080 \"\"",
+        "ctl \"Static\" -1 13 178 240 30 50020000 \"freedb-compatible servers (e.g. gnudb.gnudb.org) ask for an e-mail address in each query; album art lookups at MusicBrainz send it as contact.\"",
+    };
+    for (size_t i = 0; i < sizeof cddb136 / sizeof *cddb136; i++) mm_dlg_tpl_add(136, cddb136[i]);
 }
 static void gen_page_load(mm_options *o)
 {
@@ -394,14 +412,12 @@ mm_options *mm_options_open(int start_dialog, mm_options_apply_fn apply, void *u
             if (!spdif) mm_dlg_grow(o->dlg, p, 1394, creative ? -23 : -40);
             else if (!creative) mm_dlg_grow(o->dlg, p, 1394, -22);
             if (creative) { mm_dlg_combo_add(o->dlg, p, 1396, "Max"); for (int x = 32; x >= 1; x /= 2) { char s[16]; snprintf(s, sizeof s, "%dx", x); mm_dlg_combo_add(o->dlg, p, 1396, s); } }
-        }
-        if (dl == 9002) {
-            for (int id = 9142; id <= 9147; id += 5) { int lo, hi; mm_opt_track_range(9002, id, &lo, &hi); mm_dlg_set_track(o->dlg, p, id, lo, lo, hi); }
+            for (int id = 9142; id <= 9147; id += 5) { int lo, hi; mm_opt_track_range(148, id, &lo, &hi); mm_dlg_set_track(o->dlg, p, id, lo, lo, hi); }
             for (int l = 0; l <= 8; l++) { char s[16]; snprintf(s, sizeof s, l == 0 ? "0 (fast)" : l == 8 ? "8 (best)" : "%d", l); mm_dlg_combo_add(o->dlg, p, 9145, s); }
         }
     }
     refresh_hw(o);
-    for (int p = 0; p < NPAGES; p++) if (page_ids[p] != 9001) mm_opt_load_page(o->dlg, p, page_ids[p]);
+    for (int p = 0; p < NPAGES; p++) mm_opt_load_page(o->dlg, p, page_ids[p]);
     lib_page_load(o);
     gen_page_load(o);
     wp_enable(o);
@@ -418,22 +434,15 @@ const char *mm_options_warning(mm_options *o) { return o->warning[0] ? o->warnin
 void mm_options_show(mm_options *o, int dlg) { int p = page_of(dlg); if (p >= 0) mm_dlg_set_page(o->dlg, p); }
 void mm_options_save(mm_options *o)
 {
-    for (int p = 0; p < NPAGES; p++) {
-        int dl = page_ids[p];
-        if (dl == 9001) continue;
-        mm_opt_save_page(o->dlg, p, dl);
-    }
+    for (int p = 0; p < NPAGES; p++) mm_opt_save_page(o->dlg, p, page_ids[p]);
     o->warning[0] = 0;
     lib_page_save(o);
     gen_page_save(o);
-    int hw = page_of(9001);
-    int s = mm_dlg_combo_sel(o->dlg, hw, 9101), c = mm_dlg_combo_sel(o->dlg, hw, 9111);
+    int s = mm_dlg_combo_sel(o->dlg, page_of(103), 1600), c = mm_dlg_combo_sel(o->dlg, page_of(148), 1135);
     mm_settings_set_str("Hardware", "SoundOutput", s > 0 && s < o->snd.n ? o->snd.dev[s].name : "");
     if (c >= 0 && c < o->cd.n) mm_settings_set_str("Hardware", "CDDrive", o->cd.dev[c].name);
-    int rs = mm_dlg_combo_sel(o->dlg, page_of(148), 1135) - cd_rows(o);
+    int rs = c - cd_rows(o);
     mm_settings_set_str("Hardware", "RecordSource", rs >= 0 && rs < 3 ? rec_inputs[rs] : "");
-    int ci = mm_dlg_combo_sel(o->dlg, hw, 9121);
-    mm_settings_set_str("Hardware", "CaptureDevice", ci > 0 && ci < o->cap.n ? o->cap.dev[ci].name : "");
     mm_settings_save();
     mm_dlg_set_dirty(o->dlg, 0);
     if (o->apply) o->apply(o->user);
@@ -441,13 +450,7 @@ void mm_options_save(mm_options *o)
 int mm_options_command(mm_options *o, int page, int id)
 {
     int dl = page_ids[page];
-    if (dl == 9001 && id == 9101) mm_dlg_combo_set_sel(o->dlg, page_of(103), 1600, mm_dlg_combo_sel(o->dlg, page, id));
-    else if (dl == 103 && id == 1600) mm_dlg_combo_set_sel(o->dlg, page_of(9001), 9101, mm_dlg_combo_sel(o->dlg, page, id));
-    else if (dl == 9001 && id == 9111) mm_dlg_combo_set_sel(o->dlg, page_of(148), 1135, mm_dlg_combo_sel(o->dlg, page, id));
-    else if (dl == 148 && id == 1135 && mm_dlg_combo_sel(o->dlg, page, id) < cd_rows(o))
-        mm_dlg_combo_set_sel(o->dlg, page_of(9001), 9111, mm_dlg_combo_sel(o->dlg, page, id));
-    else if (dl == 9001 && id == 9113) { refresh_hw(o); return 0; }
-    else if (dl == 148 && id == 1136) return 127;
+    if (dl == 148 && id == 1136) return 127;
     else if (dl == 148 && id == 1112) return 125;
     else if (dl == 148 && id == 1324) return 169;
     else if (dl == 148 && id == 1250) return 150;
@@ -456,8 +459,7 @@ int mm_options_command(mm_options *o, int page, int id)
     if (dl == 103 && id == 1603) wp_enable(o);
     exclusive(o, dl, id);
     if (dl == 130) lib_enable(o);
-    if (dl == 148 || dl == 9002) rec_labels(o);
-    status(o);
+    if (dl == 148) rec_labels(o);
     return 0;
 }
 void mm_options_free(mm_options *o)

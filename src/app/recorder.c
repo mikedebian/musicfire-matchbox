@@ -76,16 +76,18 @@ void mm_rec_config(mm_rip_cfg *c, const char *dev)
     else if (type == -3) { type = 3; int i = mm_opt_int(148, 1167); kbps = mm_rec_wma_kbps[i < 0 ? 0 : i > 17 ? 17 : i]; }
     c->enc.fmt = type == 1 ? MM_ENC_WAV : type == 3 ? MM_ENC_WMA : MM_ENC_MP3;
     c->enc.kbps = kbps;
-    c->enc.flac_level = mm_opt_int(9002, 9145);
-    if (!mm_opt_int(9002, 9140)) {
-        if (mm_opt_int(9002, 9141)) { c->enc.fmt = MM_ENC_OGG; c->enc.vbr = 1; c->enc.vorbis_q = mm_opt_int(9002, 9142); }
-        else if (mm_opt_int(9002, 9144)) { c->enc.fmt = MM_ENC_FLAC; c->enc.vbr = 0; }
-        else if (mm_opt_int(9002, 9146)) {
-            int i = mm_opt_int(9002, 9147);
-            c->enc.fmt = MM_ENC_OPUS; c->enc.vbr = 0; c->enc.kbps = mm_rec_opus_kbps[i < 0 ? 0 : i > 13 ? 13 : i];
-        }
+    c->enc.flac_level = mm_opt_int(148, 9145);
+    if (mm_opt_int(148, 9141)) { c->enc.fmt = MM_ENC_OGG; c->enc.vbr = 1; c->enc.vorbis_q = mm_opt_int(148, 9142); }
+    else if (mm_opt_int(148, 9144)) { c->enc.fmt = MM_ENC_FLAC; c->enc.vbr = 0; }
+    else if (mm_opt_int(148, 9146)) {
+        int i = mm_opt_int(148, 9147);
+        c->enc.fmt = MM_ENC_OPUS; c->enc.vbr = 0; c->enc.kbps = mm_rec_opus_kbps[i < 0 ? 0 : i > 13 ? 13 : i];
     }
     c->paranoia = mm_opt_int(148, 1092) && mm_opt_int(148, 1110);
+    const char *cr = mm_settings_get_str("CreativeDac", "Env_Audio_Installed");
+    c->analog = mm_opt_int(148, 1094) || mm_opt_int(148, 1095);
+    snprintf(c->analog_input, sizeof c->analog_input, "%s",
+             mm_opt_int(148, 1095) ? "CD Digital" : cr && atoi(cr) ? "What U Hear" : "CD");
     c->speed = mm_cd_speed_of_index(mm_opt_int(125, 1116));
     c->fade_in_s = mm_opt_int(125, 1014);
     c->fade_out_s = mm_opt_int(125, 1017);
@@ -354,7 +356,8 @@ int mm_recorder_command(mm_recorder *r, int cmd)
                 char key[32]; snprintf(key, sizeof key, "148.%d", q[k].radio);
                 mm_settings_set_str("Settings", key, k == i ? "1" : "0");
             }
-            mm_settings_set_str("Settings", "9002.9140", "1");
+            static const int fmt[] = { 9141, 9144, 9146 };
+            for (size_t k = 0; k < sizeof fmt / sizeof *fmt; k++) { char key[32]; snprintf(key, sizeof key, "148.%d", fmt[k]); mm_settings_set_str("Settings", key, "0"); }
             mm_settings_save();
             mm_recorder_settings_changed(r);
             return 1;
@@ -419,6 +422,9 @@ int mm_recorder_events(mm_recorder *r)
             }
             if (e.pct > v->wave_prev) v->wave_prev = e.pct;
             snprintf(v->wave, sizeof v->wave, "%s %d.%dx", r->qual, e.speed_x10 / 10, e.speed_x10 % 10);
+            break;
+        case MM_RIP_EV_ANALOG_RETRY:
+            set_status(r, e.msg);
             break;
         case MM_RIP_EV_TRACK_DONE:
             v->tstate[e.track] = MM_RT_DONE; v->tpct[e.track] = 100; v->sel[e.track] = 0;

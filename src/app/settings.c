@@ -89,6 +89,11 @@ void mm_settings_set_str(const char *sec, const char *key, const char *v)
     }
     snprintf(k->val, sizeof k->val, "%s", v);
 }
+void mm_settings_remove(const char *sec, const char *key)
+{
+    kv *k = find(sec, key);
+    if (k) *k = store[--nstore];
+}
 int mm_settings_load_rect(const char *name, int rect[4])
 {
     char key[96];

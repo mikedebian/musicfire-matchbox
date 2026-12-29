@@ -352,7 +352,7 @@ static void art_event(void *u, mm_ws *ws)
 }
 static const char *art_contact(void)
 {
-    const char *v = mm_opt_get(9002, 9132);
+    const char *v = mm_opt_get(136, 9132);
     return v ? v : "";
 }
 static void art_start(mm_ws *ws)
@@ -1385,9 +1385,9 @@ static void cddb_config(void)
     if (!g_mon) return;
     mm_cddb_cfg c;
     mm_cddb_defaults(&c);
-    const char *v = mm_opt_get(9002, 9131);
+    const char *v = mm_opt_get(136, 9131);
     if (v && *v) snprintf(c.server, sizeof c.server, "%s", v);
-    v = mm_opt_get(9002, 9132);
+    v = mm_opt_get(136, 9132);
     if (v && *v) snprintf(c.hello_user, sizeof c.hello_user, "%s", v);
     if (mm_opt_int(136, 1393) > 0) c.timeout_s = mm_opt_int(136, 1393);
     if (mm_opt_int(136, 1391)) {
@@ -1444,9 +1444,24 @@ static void rec_event(void *u, mm_ws *ws)
     if (g_rec && mm_recorder_events(g_rec)) mm_ws_redraw(ws);
     rec_fds(ws);
 }
+static mm_device_list g_drives;
+static void drives_refresh(void)
+{
+    if (!g_mw) return;
+    mm_cd_drives(&g_drives);
+    const char *cur = mm_options_cd_device();
+    g_mw->ndrives = 0; g_mw->cur_drive = -1;
+    for (int i = 0; i < g_drives.n && i < MM_MENU_DRIVE_MAX; i++) {
+        const char *d = g_drives.dev[i].desc, *dash = strstr(d, " - ");
+        snprintf(g_mw->drives[i], sizeof g_mw->drives[i], "%s: %s", g_drives.dev[i].name, dash ? dash + 3 : "CD drive");
+        if (!strcmp(g_drives.dev[i].name, cur)) g_mw->cur_drive = i;
+        g_mw->ndrives++;
+    }
+}
 static void cd_tick(void *u, mm_ws *ws)
 {
     (void)u;
+    drives_refresh();
     if (!g_mon) return;
     mm_cdmon_set_device(g_mon, mm_options_cd_device());
     if (g_rec && mm_recorder_tick(g_rec)) { rec_fds(ws); mm_ws_redraw(ws); }
@@ -4012,6 +4027,12 @@ static void app_command(mm_ws *ws, int cmd)
 {
     if (lib_command(ws, cmd)) return;
     if (cmd >= 33000 && cmd < 33200) { if (mm_pd_get(cmd - 33000)) dd_open(ws, cmd - 33000); return; }
+    if (cmd >= MM_MENU_DRIVE_FIRST && cmd < MM_MENU_DRIVE_FIRST + MM_MENU_DRIVE_MAX) {
+        int i = cmd - MM_MENU_DRIVE_FIRST;
+        if (i < g_drives.n) { mm_settings_set_str("Hardware", "CDDrive", g_drives.dev[i].name); mm_settings_save(); }
+        cd_tick(NULL, ws);
+        return;
+    }
     switch (cmd) {
     case 32789: if (g_rec_open) rec_close(ws); else rec_show(ws, 1); return;
     case 32812: open_modal(ws, 123); return;
@@ -4077,7 +4098,6 @@ static void app_command(mm_ws *ws, int cmd)
         if (n > 0) open_modal(ws, 122);
         return;
     }
-    case 39001: dlg_open(ws, 9001); return;
     case 32860: case 32861: {
         static long long last;
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -4335,7 +4355,7 @@ static void on_key(void *u, mm_ws *ws, int win, unsigned code, unsigned mods, in
         int alt = (mods & MM_MOD_ALT) && !(mods & MM_MOD_SHIFT) && !(mods & MM_MOD_CTRL);
         int id = ctl && code == 25 ? 32856 : ctl && code == 31 ? 32858 : ctl && code == 50 ? 32866 :
                  alt && code == 105 ? 32854 : alt && code == 106 ? 32859 : alt && code == 103 ? 32864 : alt && code == 108 ? 32865 :
-                 !mods && code == 119 ? 32857 : 0;
+                 !mods && (code == 119 || code == 57 ) ? 32857 : 0;
         if (id) {
             mm_req q = mm_mainwnd_exec(g_mw, id);
             apply(g_mw, ws, q, 0);

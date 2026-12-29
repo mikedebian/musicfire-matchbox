@@ -2,8 +2,10 @@
 #include "ripper.h"
 #include "cdspeed.h"
 #include "songdetect.h"
+#include "../audio/devices.h"
 #include <alsa/asoundlib.h>
 #include <cdio/cdio.h>
+#include <cdio/audio.h>
 #include <cdio/paranoia/cdda.h>
 #include <cdio/paranoia/paranoia.h>
 #include <errno.h>
@@ -119,6 +121,7 @@ int mm_rip_poll(mm_ripper *r, mm_rip_event *ev)
     return got;
 }
 int mm_rip_fd(const mm_ripper *r) { return r->pipe[0]; }
+int mm_rip_running(const mm_ripper *r) { return r->running; }
 void mm_rip_stop(mm_ripper *r) { r->stop = 1; }
 void mm_rip_set_encoder(mm_ripper *r, const mm_enc_opts *enc)
 {
@@ -140,28 +143,55 @@ static void unique_path(char *p, size_t n)
         if (access(p, F_OK)) return;
     }
 }
+static int analog_open(mm_ripper *r, snd_pcm_t **pcm, char *err, size_t errn)
+{
+    const char *dev = r->c.capture[0] ? r->c.capture : "default";
+    mm_alsa_select_input(dev, r->c.analog_input);
+    int rc = snd_pcm_open(pcm, dev, SND_PCM_STREAM_CAPTURE, 0);
+    if (rc >= 0) rc = snd_pcm_set_params(*pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2, 44100, 1, 500000);
+    if (rc < 0) {
+        snprintf(err, errn, "%.100s: the recording input cannot be opened (%.100s)", dev, snd_strerror(rc));
+        if (*pcm) snd_pcm_close(*pcm);
+        *pcm = NULL;
+        return -1;
+    }
+    return 0;
+}
+static int analog_read(snd_pcm_t *pcm, int16_t *buf, int frames)
+{
+    for (int n = 0; n < frames; ) {
+        snd_pcm_sframes_t k = snd_pcm_readi(pcm, buf + 2 * n, (snd_pcm_uframes_t)(frames - n));
+        if (k < 0 && snd_pcm_recover(pcm, (int)k, 1) < 0) return -1;
+        if (k > 0) n += (int)k;
+    }
+    return 0;
+}
 static void *rip_thread(void *u)
 {
     mm_ripper *r = u;
     mm_rip_event e;
     CdIo_t *cdio = cdio_open(r->c.dev, DRIVER_UNKNOWN);
-    cdrom_drive_t *drv = cdio ? cdio_cddap_identify_cdio(cdio, CDDA_MESSAGE_FORGETIT, NULL) : NULL;
-    if (!drv || cdio_cddap_open(drv)) {
+    cdrom_drive_t *drv = cdio && !r->c.analog ? cdio_cddap_identify_cdio(cdio, CDDA_MESSAGE_FORGETIT, NULL) : NULL;
+    snd_pcm_t *pcm = NULL;
+    char err[256] = "";
+    if (!cdio || (!r->c.analog && (!drv || cdio_cddap_open(drv))) || (r->c.analog && analog_open(r, &pcm, err, sizeof err))) {
         memset(&e, 0, sizeof e);
         e.kind = MM_RIP_EV_FINISHED; e.track = -1;
-        snprintf(e.msg, sizeof e.msg, "%.200s: cannot open the drive for audio extraction", r->c.dev);
+        if (err[0]) snprintf(e.msg, sizeof e.msg, "%s", err);
+        else snprintf(e.msg, sizeof e.msg, "%.200s: cannot open the drive for audio extraction", r->c.dev);
         if (drv) cdio_cddap_close_no_free_cdio(drv);
         if (cdio) cdio_destroy(cdio);
         r->running = 0;
         emit(r, &e);
         return NULL;
     }
-    {
+    cdrom_paranoia_t *par = NULL;
+    if (!r->c.analog) {
         mm_cd_speed_result sr;
         int ok = mm_cd_set_speed(cdio, r->c.speed, &sr) == 0;
+        par = cdio_paranoia_init(drv);
+        cdio_paranoia_modeset(par, r->c.paranoia ? (PARANOIA_MODE_FULL ^ PARANOIA_MODE_NEVERSKIP) : PARANOIA_MODE_DISABLE);
     }
-    cdrom_paranoia_t *par = cdio_paranoia_init(drv);
-    cdio_paranoia_modeset(par, r->c.paranoia ? (PARANOIA_MODE_FULL ^ PARANOIA_MODE_NEVERSKIP) : PARANOIA_MODE_DISABLE);
     int done = 0;
     for (int i = 0; i < r->d.ntracks && !r->stop && !r->cancel; i++) {
         if (!r->sel[i] || !r->d.t[i].audio) continue;
@@ -177,7 +207,7 @@ static void *rip_thread(void *u)
         e.enc = r->c.enc;
         snprintf(e.path, sizeof e.path, "%s", path);
         emit(r, &e);
-        char err[256] = "";
+        err[0] = 0;
         if (mm_mkdirs_for(path)) {
             e.kind = MM_RIP_EV_TRACK_FAIL;
             snprintf(e.msg, sizeof e.msg, "Unable to create song directory %s", r->c.naming.dir);
@@ -211,20 +241,31 @@ static void *rip_thread(void *u)
             first += s0; count -= s0;
             if (len > 0 && len < count) count = len;
         }
-        cdio_paranoia_seek(par, first, SEEK_SET);
-        double t0 = now_s(), last = 0;
         int fail = 0;
+        if (pcm) {
+            msf_t m0, m1;
+            cdio_lsn_to_msf(first, &m0);
+            cdio_lsn_to_msf(first + count, &m1);
+            snd_pcm_drop(pcm);
+            snd_pcm_prepare(pcm);
+            if (cdio_audio_play_msf(cdio, &m0, &m1) != DRIVER_OP_SUCCESS) { fail = 1; snprintf(err, sizeof err, "the drive cannot play audio"); }
+        } else cdio_paranoia_seek(par, first, SEEK_SET);
+        double t0 = now_s(), last = 0;
         long long total = (long long)count * 588;
         int whole = r->c.normalize_pct > 0;
-        int16_t *trackbuf = whole ? malloc((size_t)total * 4) : NULL;
+        int16_t *trackbuf = whole && !fail ? malloc((size_t)total * 4) : NULL;
         if (whole && !trackbuf) whole = 0;
         int peak = 0, pkl = 0, pkr = 0;
-        for (int s = 0; s < count; s++) {
+        for (int s = 0; s < count && !fail; s++) {
             if (r->cancel) break;
-            int16_t *buf = cdio_paranoia_read_limited(par, NULL, r->c.paranoia ? (r->c.retries > 0 ? r->c.retries : 20) : 1);
-            if (!buf) { fail = 1; snprintf(err, sizeof err, "read error at sector %d", first + s); break; }
             int16_t sec[CDIO_CD_FRAMESIZE_RAW / 2];
-            memcpy(sec, buf, sizeof sec);
+            if (pcm) {
+                if (analog_read(pcm, sec, 588)) { fail = 1; snprintf(err, sizeof err, "recording input: read error"); break; }
+            } else {
+                int16_t *buf = cdio_paranoia_read_limited(par, NULL, r->c.paranoia ? (r->c.retries > 0 ? r->c.retries : 20) : 1);
+                if (!buf) { fail = 2; snprintf(err, sizeof err, "read error at sector %d", first + s); break; }
+                memcpy(sec, buf, sizeof sec);
+            }
             long long f0 = (long long)s * 588;
             long long fi = (long long)r->c.fade_in_s * 44100, fo = (long long)r->c.fade_out_s * 44100;
             if (fi > 0 || fo > 0)
@@ -255,6 +296,7 @@ static void *rip_thread(void *u)
                 emit(r, &e);
             }
         }
+        if (pcm) cdio_audio_stop(cdio);
         if (whole && !r->cancel && !fail) {
             double g = peak > 0 ? 32767.0 * r->c.normalize_pct / 100.0 / peak : 1.0;
             for (long long k = 0; k < total * 2; k++) {
@@ -267,6 +309,17 @@ static void *rip_thread(void *u)
             }
         }
         free(trackbuf);
+        if (fail == 2 && !r->cancel) {
+            mm_enc_abort(enc);
+            e.kind = MM_RIP_EV_ANALOG_RETRY;
+            snprintf(e.msg, sizeof e.msg, "error(%d): %.200s, retry in analog activated.", -1, err);
+            emit(r, &e);
+            sleep(2);
+            if (!r->c.analog_input[0]) snprintf(r->c.analog_input, sizeof r->c.analog_input, "CD");
+            if (analog_open(r, &pcm, err, sizeof err)) { e.kind = MM_RIP_EV_TRACK_FAIL; snprintf(e.msg, sizeof e.msg, "%s", err); emit(r, &e); continue; }
+            i--;
+            continue;
+        }
         if (r->cancel || fail) {
             mm_enc_abort(enc);
             if (fail) { e.kind = MM_RIP_EV_TRACK_FAIL; snprintf(e.msg, sizeof e.msg, "%s", err); emit(r, &e); }
@@ -281,8 +334,9 @@ static void *rip_thread(void *u)
         e.kind = MM_RIP_EV_TRACK_DONE;
         emit(r, &e);
     }
-    cdio_paranoia_free(par);
-    cdio_cddap_close_no_free_cdio(drv);
+    if (pcm) snd_pcm_close(pcm);
+    if (par) cdio_paranoia_free(par);
+    if (drv) cdio_cddap_close_no_free_cdio(drv);
     cdio_destroy(cdio);
     memset(&e, 0, sizeof e);
     e.kind = r->cancel ? MM_RIP_EV_CANCELLED : MM_RIP_EV_FINISHED;

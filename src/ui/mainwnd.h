@@ -102,6 +102,8 @@ typedef struct {
     unsigned mods;
     char skins[64][64];
     int nskins, cur_skin;
+    char drives[MM_MENU_DRIVE_MAX][96];
+    int ndrives, cur_drive;
     int on_top;
     int repeat;
     mm_track *tracks; int ntracks, cap_tracks;
