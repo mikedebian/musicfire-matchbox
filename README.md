@@ -31,8 +31,6 @@ A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no
 
 - Radio (MusicMatch Radio stations)
 - Music Guide pages
-- Help (Get Started works)
-- Opening music libraries from MusicMatch Jukebox 3.x
 - Send to Device for Rio and other non-iPod players
 
 ## System requirements
