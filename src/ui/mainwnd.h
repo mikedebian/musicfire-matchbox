@@ -156,6 +156,7 @@ typedef struct {
     int nels;
 } mm_mainwnd;
 int mm_mainwnd_init(mm_mainwnd *m, mm_theme *t, int show_expansion);
+void mm_mainwnd_restyle(mm_mainwnd *m);
 void mm_mainwnd_change_theme(mm_mainwnd *m, mm_theme *t);
 int mm_mainwnd_add_track(mm_mainwnd *m, const char *path, const char *title, const char *artist, int ms, int kbps);
 void mm_mainwnd_show_files(mm_mainwnd *m);

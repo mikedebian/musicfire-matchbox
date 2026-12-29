@@ -4,6 +4,7 @@
 #include "options.h"
 #include "settings.h"
 #include "../cd/ripper.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@
 #include "dsp.h"
 #include "../audio/lv2host.h"
 #include "library.h"
+#include "../ui/skinext.h"
 #include "convert.h"
 #include "../audio/decoder.h"
 #include "../audio/devices.h"
@@ -31,6 +33,7 @@ struct mm_modal {
     mm_dlg *dlg;
     FILE *tips;
     char roots[4][2][512]; int nroots;
+    char mnt[24][512]; char mnt_rem[24]; int nmnt;
     char dir[1024];
     char **paths; int npaths, recursive;
     char src[1024], dst[1024];
@@ -432,6 +435,139 @@ static void ok106(mm_modal *m)
     }
     mm_settings_set_str("Settings", "106.dir", m->dir);
     mm_settings_set_str("Settings", "106.1025", m->recursive ? "1" : "0");
+}
+static const char *const all_folders = "All folders";
+static int removable(const char *dev)
+{
+    char rp[4096], p[4200];
+    if (!realpath(dev, rp)) return 0;
+    const char *b = strrchr(rp, '/');
+    b = b ? b + 1 : rp;
+    if (!strncmp(b, "sr", 2) || !strncmp(b, "loop", 4)) return 1;
+    for (int up = 0; up < 2; up++) {
+        snprintf(p, sizeof p, "/sys/class/block/%s/%sremovable", b, up ? "../" : "");
+        FILE *f = fopen(p, "r");
+        if (f) { int c = fgetc(f); fclose(f); return c == '1'; }
+    }
+    return 0;
+}
+static void unoct(char *s)
+{
+    char *o = s;
+    for (; *s; s++) {
+        if (s[0] == '\\' && s[1] >= '0' && s[1] <= '3' && s[2] >= '0' && s[2] <= '7' && s[3] >= '0' && s[3] <= '7') {
+            *o++ = (char)((s[1] - '0') * 64 + (s[2] - '0') * 8 + (s[3] - '0')); s += 3;
+        } else *o++ = *s;
+    }
+    *o = 0;
+}
+static void mounts(mm_modal *m)
+{
+    static const char *const net[] = { "nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "afs", "ncpfs", NULL };
+    static const char *const skip[] = { "iso9660", "udf", "squashfs", NULL };
+    dev_t seen[24];
+    FILE *f = fopen("/proc/self/mounts", "r");
+    char src[512], dir[512], type[64];
+    while (f && m->nmnt < 24 && fscanf(f, "%511s %511s %63s %*[^\n]", src, dir, type) == 3) {
+        int rem = 0, k;
+        for (k = 0; net[k]; k++) if (!strcmp(type, net[k])) rem = 1;
+        if (!rem) {
+            if (strncmp(src, "/dev/", 5)) continue;
+            for (k = 0; skip[k] && strcmp(type, skip[k]); k++) {}
+            if (skip[k] || removable(src)) continue;
+        }
+        unoct(dir);
+        struct stat st;
+        if (stat(dir, &st)) continue;
+        for (k = 0; k < m->nmnt && seen[k] != st.st_dev; k++) {}
+        if (k < m->nmnt) continue;
+        seen[m->nmnt] = st.st_dev;
+        m->mnt_rem[m->nmnt] = (char)rem;
+        snprintf(m->mnt[m->nmnt++], 512, "%s", dir);
+    }
+    if (f) fclose(f);
+}
+static int mount_of(const mm_modal *m, const char *p)
+{
+    int best = -1; size_t bl = 0;
+    for (int i = 0; i < m->nmnt; i++) {
+        size_t l = strlen(m->mnt[i]);
+        if (!strncmp(p, m->mnt[i], l) && (p[l] == '/' || !p[l] || l == 1) && l >= bl) { best = i; bl = l; }
+    }
+    return best;
+}
+static void open182(mm_modal *m)
+{
+    mounts(m);
+    mm_dlg_combo_add(m->dlg, 0, 1225, "Local hard drives");
+    mm_dlg_combo_add(m->dlg, 0, 1225, "All drives");
+    for (int i = 0; i < m->nmnt; i++) mm_dlg_combo_add(m->dlg, 0, 1225, m->mnt[i]);
+    mm_dlg_combo_set_sel(m->dlg, 0, 1225, 0);
+    mm_dlg_set_text(m->dlg, 0, 1356, all_folders);
+    mm_dlg_set_check(m->dlg, 0, 1025, 1);
+    mm_dlg_set_check(m->dlg, 0, 1027, 1);
+    for (int i = 9181; i <= 9183; i++) mm_dlg_set_check(m->dlg, 0, i, 1);
+    mm_dlg_set_visible(m->dlg, 0, 1557, 0);
+    mm_dlg_set_visible(m->dlg, 0, 1001, 0);
+}
+static int cmd182(mm_modal *m, int id)
+{
+    if (id == 1056) return 3;
+    if (id == 1225) {
+        const char *t = mm_dlg_text(m->dlg, 0, 1356);
+        int s = mm_dlg_combo_sel(m->dlg, 0, 1225);
+        if (t && strcmp(t, all_folders) && (s < 2 || mount_of(m, t) != s - 2)) mm_dlg_set_text(m->dlg, 0, 1356, all_folders);
+    }
+    return 1;
+}
+void mm_modal_scan_folder(mm_modal *m, const char *path)
+{
+    mm_dlg_set_text(m->dlg, 0, 1356, path);
+    int k = mount_of(m, path);
+    if (k >= 0) mm_dlg_combo_set_sel(m->dlg, 0, 1225, k + 2);
+}
+static void scan_add(mm_modal *m, const char *p, int *cap)
+{
+    if (m->npaths == *cap) { *cap = *cap ? *cap * 2 : 256; m->paths = realloc(m->paths, (size_t)*cap * sizeof *m->paths); }
+    m->paths[m->npaths++] = strdup(p);
+}
+static void scan_dir(mm_modal *m, const char *dir, dev_t dev, const char *const *ext, int *cap, int depth)
+{
+    char low[1100];
+    snprintf(low, sizeof low, "%s", dir);
+    for (char *c = low; *c; c++) *c = (char)tolower((unsigned char)*c);
+    int files = !strstr(low, "temporary internet files");
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[1100]; struct stat st;
+        snprintf(p, sizeof p, "%s%s%s", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", e->d_name);
+        if (lstat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (st.st_dev == dev && depth < 64) scan_dir(m, p, dev, ext, cap, depth + 1); continue; }
+        if (!files || !S_ISREG(st.st_mode) || e->d_name[0] == '.') continue;
+        const char *x = strrchr(e->d_name, '.');
+        for (int k = 0; x && ext[k]; k++) if (!strcasecmp(x, ext[k])) { scan_add(m, p, cap); break; }
+    }
+    closedir(d);
+}
+static void ok182(mm_modal *m)
+{
+    int s = mm_dlg_combo_sel(m->dlg, 0, 1225), cap = 0;
+    static const int ids[] = { 1025, 1025, 1027, 9181, 9182, 9183 };
+    static const char *const all[] = { ".mp2", ".mp3", ".wma", ".ogg", ".flac", ".opus" };
+    const char *ext[7]; int ne = 0;
+    for (int k = 0; k < 6; k++) if (mm_dlg_check(m->dlg, 0, ids[k])) ext[ne++] = all[k];
+    ext[ne] = NULL;
+    const char *t = mm_dlg_text(m->dlg, 0, 1356);
+    m->npaths = 0;
+    for (int i = 0; i < m->nmnt; i++) {
+        if (s >= 2 ? i != s - 2 : s == 0 && m->mnt_rem[i]) continue;
+        const char *root = t && strcmp(t, all_folders) ? t : m->mnt[i];
+        struct stat st;
+        if (!stat(root, &st)) scan_dir(m, root, st.st_dev, ext, &cap, 0);
+    }
 }
 int mm_modal_paths(mm_modal *m, char ***paths, int *recursive)
 {
@@ -1122,11 +1258,34 @@ static int cmd244(mm_modal *m, int id)
     return 1;
 }
 const char *mm_modal_dir(mm_modal *m) { return m->dir; }
+static void text_size_apply(mm_modal *m)
+{
+    int s = mm_dlg_combo_sel(m->dlg, 0, 1297);
+    char v[16];
+    snprintf(v, sizeof v, "%d", s > 0 ? s + 5 : 0);
+    mm_settings_set_str("MainApp", "FontSize", v);
+    mm_settings_save();
+}
 mm_modal *mm_modal_open(int id)
 {
     if (id != 127 && id != 125 && id != 169 && id != 123 && id != 150 && id != 106 && id != 128 && id != 181 && id != 166 && id != 175 && id != 171 && id != 176
         && id != 205 && id != 172 && id != 138 && id != 226 && id != 229 && id != 298 && id != 122 && id != 146 && id != 306 && id != 129 && id != 9140 && id != 244 && id != 137 && id != 297
-        && id != MM_MODAL_MMDB_PROGRESS) return NULL;
+        && id != 182 && id != 161 && id != 238 && id != 239 && id != 9400 && id != MM_MODAL_MMDB_PROGRESS) return NULL;
+    static int moved, nologo;
+    if ((id == 238 || id == 239) && !nologo) {
+        nologo = 1;
+        mm_dlg_tpl_set(238, -1, "#245", 0, 0, 0, 0, "");
+        mm_dlg_tpl_set(239, -1, "#245", 0, 0, 0, 0, "");
+    }
+    if (id == 182 && !moved) {
+        moved = 1;
+        mm_dlg_tpl_move(182, 1, 195, 115, 50, 14);
+        mm_dlg_tpl_move(182, 2, 250, 115, 50, 14);
+        mm_dlg_tpl_size(182, 309, 131);
+        mm_dlg_tpl_add(182, "ctl \"Button\" 9181 196 73 32 10 50010003 \"&Ogg\"");
+        mm_dlg_tpl_add(182, "ctl \"Button\" 9182 230 73 34 10 50010003 \"&FLAC\"");
+        mm_dlg_tpl_add(182, "ctl \"Button\" 9183 266 73 34 10 50010003 \"O&pus\"");
+    }
     mm_dlg *d = mm_dlg_new(id);
     if (!d) return NULL;
     mm_modal *m = calloc(1, sizeof *m);
@@ -1145,6 +1304,17 @@ mm_modal *mm_modal_open(int id)
     case 129: open129(m); break;
     case 244: open244(m); break;
     case 297: open297(m); break;
+    case 182: open182(m); break;
+    case 238: mm_dlg_set_visible(d, 0, 1585, 0); mm_dlg_set_check(d, 0, 1586, 1); break;
+    case 239: mm_dlg_set_visible(d, 0, 2, 0); mm_dlg_set_text(d, 0, 1472, "MusicMatch Update in progress..."); break;
+    case 9400: mm_dlg_enable(d, 0, 2, 0); break;
+    case 161: {
+        static const char *const sz[] = { "Skin Default", "6 point (Small)", "7 point", "8 point", "9 point (Medium)", "10 point", "11 point", "12 point (Large)" };
+        for (int i = 0; i < 8; i++) mm_dlg_combo_add(d, 0, 1297, sz[i]);
+        int n = mm_text_size();
+        mm_dlg_combo_set_sel(d, 0, 1297, n ? (n - 5) % 8 : 0);
+        break;
+    }
     case MM_MODAL_MMDB_PROGRESS: open_mmdb129(m); break;
     case 181: m->open = mm_open_new(d, g_ctx_lib, g_ctx_data, g_open_pc); break;
     case 176: mm_dlg_set_check(d, 0, 1345, 1); mm_dlg_set_focus(d, 0, 1342); break;
@@ -1169,6 +1339,8 @@ int mm_modal_command(mm_modal *m, int id)
     case 129: return cmd129(m, id);
     case 244: return cmd244(m, id);
     case 297: return cmd297(m, id);
+    case 182: return cmd182(m, id);
+    case 161: if (id == 1298) { text_size_apply(m); return 3; } return 1;
     case 181: return m->open ? mm_open_command(m->open, id) : 0;
     default: return 0;
     }
@@ -1176,6 +1348,9 @@ int mm_modal_command(mm_modal *m, int id)
 void mm_modal_ok(mm_modal *m)
 {
     if (m->id == 106) { ok106(m); return; }
+    if (m->id == 182) { ok182(m); return; }
+    if (m->id == 238 || m->id == 239 || m->id == 9400) return;
+    if (m->id == 161) { text_size_apply(m); return; }
     if (m->id == 146) { ok146(m); return; }
     if (m->id == 122) return;
     if (m->id == 306) return;

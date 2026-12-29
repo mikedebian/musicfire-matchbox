@@ -49,7 +49,7 @@ static int on_response(sd_bus_message *m, void *u, sd_bus_error *e)
     return 0;
 }
 static int request(const char *method, const char *title, const char *name, const char *filter_name, const char *const *globs,
-                   mm_portal_cb cb, void *user)
+                   const char *folder, int dir, mm_portal_cb cb, void *user)
 {
     if (g_req.cb) return -1;
     if (!g_bus && sd_bus_open_user(&g_bus) < 0) { g_bus = NULL; cb(user, NULL, "No D-Bus session bus: the file chooser (xdg-desktop-portal) is not available."); return 0; }
@@ -74,6 +74,15 @@ static int request(const char *method, const char *title, const char *name, cons
     if (r >= 0) r = sd_bus_message_append(m, "{sv}", "handle_token", "s", token);
     if (r >= 0) r = sd_bus_message_append(m, "{sv}", "modal", "b", 1);
     if (r >= 0 && name) r = sd_bus_message_append(m, "{sv}", "current_name", "s", name);
+    if (r >= 0 && dir) r = sd_bus_message_append(m, "{sv}", "directory", "b", 1);
+    if (r >= 0 && folder && *folder) {
+        r = sd_bus_message_open_container(m, 'e', "sv");
+        if (r >= 0) r = sd_bus_message_append(m, "s", "current_folder");
+        if (r >= 0) r = sd_bus_message_open_container(m, 'v', "ay");
+        if (r >= 0) r = sd_bus_message_append_array(m, 'y', folder, strlen(folder) + 1);
+        if (r >= 0) r = sd_bus_message_close_container(m);
+        if (r >= 0) r = sd_bus_message_close_container(m);
+    }
     if (r >= 0 && filter_name && globs) {
         r = sd_bus_message_open_container(m, 'e', "sv");
         if (r >= 0) r = sd_bus_message_append(m, "s", "filters");
@@ -104,11 +113,15 @@ static int request(const char *method, const char *title, const char *name, cons
 }
 int mm_portal_open_file(const char *title, const char *filter_name, const char *const *globs, mm_portal_cb cb, void *user)
 {
-    return request("OpenFile", title, NULL, filter_name, globs, cb, user);
+    return request("OpenFile", title, NULL, filter_name, globs, NULL, 0, cb, user);
 }
-int mm_portal_save_file(const char *title, const char *current_name, mm_portal_cb cb, void *user)
+int mm_portal_open_folder(const char *title, const char *folder, mm_portal_cb cb, void *user)
 {
-    return request("SaveFile", title, current_name, NULL, NULL, cb, user);
+    return request("OpenFile", title, NULL, NULL, NULL, folder, 1, cb, user);
+}
+int mm_portal_save_file(const char *title, const char *current_name, const char *folder, mm_portal_cb cb, void *user)
+{
+    return request("SaveFile", title, current_name, NULL, NULL, folder, 0, cb, user);
 }
 int mm_portal_fd(void) { return g_bus ? sd_bus_get_fd(g_bus) : -1; }
 void mm_portal_dispatch(void)

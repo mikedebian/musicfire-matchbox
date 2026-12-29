@@ -9,8 +9,6 @@
 #define APP_ID "mfmb"
 #define APP_NAME "MusicFire Matchbox"
 #define DESKTOP APP_ID ".desktop"
-static const char *names[MM_AS_COUNT] = { "MP3 Files", "M3U Files", "Windows Media Files", "Music CDs", "Shoutcast",
-                                          "FLAC", "Ogg Vorbis", "Opus" };
 static const char *mimes[MM_AS_COUNT][6] = {
     { "audio/mpeg", "audio/x-mp3", "audio/mp3", NULL },
     { "audio/x-mpegurl", "audio/mpegurl", NULL },

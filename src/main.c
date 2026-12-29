@@ -10,6 +10,7 @@
 #include "ui/dialog.h"
 #include "app/modal.h"
 #include "app/recorder.h"
+#include "app/update.h"
 #include "cd/cdmon.h"
 #include "app/library.h"
 #include "app/ddf.h"
@@ -776,6 +777,7 @@ static mm_dlg *g_ext, *g_pext;
 static mm_visdirs *g_vdirs;
 static mm_dlg *g_vconf;
 static void lib_changed(mm_ws *ws);
+static void scan_browsed(void *u, const char *path, const char *err);
 static mm_dlg *modal_dlg(void) { return g_modal ? mm_modal_dialog(g_modal) : g_msg ? g_msg : g_ext; }
 static mm_dlg *owner_dlg(void) { return g_pmodal ? mm_modal_dialog(g_pmodal) : g_pmsg ? g_pmsg : g_pext; }
 static int modal_win(void) { return g_child ? MM_WS_MODAL2_WIN : MM_WS_MODAL_WIN; }
@@ -932,6 +934,8 @@ static void modal_result(mm_ws *ws, int res)
         if (r == 2 && mm_modal_id(g_modal) == 181) { open_play(ws); return; }
         if (r == 3 && mm_modal_id(g_modal) == 181) { const char *n = mm_modal_open_notice(g_modal); if (n) child_msg(ws, "MusicFire Matchbox", n); return; }
         if (r == 3 && mm_modal_id(g_modal) == 122) { pl_delete_ask(ws); return; }
+        if (r == 3 && mm_modal_id(g_modal) == 161) { if (g_mw) mm_mainwnd_restyle(g_mw); mm_ws_redraw(ws); return; }
+        if (r == 3 && mm_modal_id(g_modal) == 182) { mm_portal_open_folder("Select Root Folder to search for music", NULL, scan_browsed, ws); return; }
         if (r == 3 && mm_modal_id(g_modal) == 137) {
             child_show(ws, NULL, mm_dlg_msgbox2("Export Playlist Tracks", "Delete the selected files from the folder?", "&Yes", "&No"));
             g_yesno_id = -5;
@@ -2022,6 +2026,133 @@ static void lib_new_picked(void *u, const char *path, const char *err)
     if (mm_ddf_create(p)) { char t[1300]; snprintf(t, sizeof t, "Error trying to write to %.1100s.", p); msgbox(NULL, "MusicFire Matchbox", t); return; }
     lib_open_ddf(ws, p);
 }
+static void def_ext(char *out, size_t n, const char *path, const char *ext)
+{
+    const char *b = strrchr(path, '/');
+    snprintf(out, n, "%s%s", path, strchr(b ? b : path, '.') ? "" : ext);
+}
+static void mmdb_exception(int line)
+{
+    char t[200];
+    snprintf(t, sizeof t, "Exception in file S:\\mmjb\\src\\major_functionality\\database\\mmdbdll\\ImportExport.cpp line %d (3004).", line);
+    msgbox(NULL, "MusicFire Matchbox", t);
+}
+static void lib_saveas_picked(void *u, const char *path, const char *err)
+{
+    mm_ws *ws = u;
+    if (!path) { if (err) msgbox(NULL, "Save Music Library", err); return; }
+    if (!g_lib) return;
+    char p[1100];
+    def_ext(p, sizeof p, path, ".DDF");
+    mm_lib_save(g_lib);
+    if (!g_lib->ddf) {
+        memset(g_lib->ddf_hdr, 0, sizeof g_lib->ddf_hdr);
+        memcpy(g_lib->ddf_hdr, "6.00.4044", 9);
+        g_lib->ddf_hdr[0xc] = 2;
+    }
+    if (mm_ddf_save(p, g_lib)) { char t[1300]; snprintf(t, sizeof t, "Error trying to write to %.1100s.", p); msgbox(NULL, "MusicFire Matchbox", t); return; }
+    lib_open_ddf_result(ws, p, mm_lib_use_ddf(g_lib, p));
+}
+static void lib_export_picked(void *u, const char *path, const char *err)
+{
+    (void)u;
+    if (!path) { if (err) msgbox(NULL, "Export Music Library", err); return; }
+    char p[1100];
+    def_ext(p, sizeof p, path, ".txt");
+    if (g_lib && mm_ddf_export(p, g_lib)) mmdb_exception(417);
+}
+static void lib_import_picked(void *u, const char *path, const char *err)
+{
+    mm_ws *ws = u;
+    if (!path) { if (err) msgbox(NULL, "Import Music Library", err); return; }
+    if (!g_lib) return;
+    int r = mm_ddf_import(path, g_lib);
+    if (r == MM_DDF_EOPEN) { mmdb_exception(793); return; }
+    if (r == MM_DDF_EFORMAT) msgbox(NULL, "MusicFire Matchbox", "Invalid file content.");
+    mm_lib_save(g_lib);
+    lib_changed(ws);
+}
+static void scan_browsed(void *u, const char *path, const char *err)
+{
+    mm_ws *ws = u;
+    if (!path) { if (err) msgbox(NULL, "Select Root Folder to search for music", err); return; }
+    if (g_modal && mm_modal_id(g_modal) == 182) { mm_modal_scan_folder(g_modal, path); mm_ws_redraw(ws); }
+}
+static int g_upd_rev;
+static mm_update_place g_upd;
+static char *g_upd_log;
+static size_t g_upd_n;
+static void upd_tick(void *u, mm_ws *ws)
+{
+    (void)u;
+    char buf[8192];
+    int st = 0, r = mm_update_poll(buf, sizeof buf, &st);
+    if (buf[0]) {
+        size_t k = strlen(buf);
+        char *x = realloc(g_upd_log, g_upd_n + k + 1);
+        if (x) { g_upd_log = x; memcpy(x + g_upd_n, buf, k + 1); g_upd_n += k; }
+        if (g_upd_log && g_upd_n > 7000) {
+            char *nl = strchr(g_upd_log + g_upd_n - 6000, '\n');
+            size_t cut = nl ? (size_t)(nl + 1 - g_upd_log) : g_upd_n - 6000;
+            memmove(g_upd_log, g_upd_log + cut, g_upd_n - cut + 1); g_upd_n -= cut;
+        }
+    }
+    mm_dlg *d = g_modal && mm_modal_id(g_modal) == 9400 ? mm_modal_dialog(g_modal) : NULL;
+    if (d && (buf[0] || r == 1)) { mm_dlg_set_text(d, 0, 9401, g_upd_log ? g_upd_log : ""); mm_dlg_edit_set_top(d, 0, 9401, 1 << 30); }
+    if (r == 1) {
+        mm_ws_slot_timer(ws, MM_WS_SLOT_UPDATE, 0, NULL);
+        if (d) mm_dlg_enable(d, 0, 2, 1);
+        if (st == 0) child_msg(ws, "Software Update", "Please restart the application to use the newest version.");
+        else if (st != 3 && st != 4) child_msg(ws, "Software Update", "There was a problem updating MusicMatch Jukebox.\nPlease try again.");
+    }
+    mm_ws_redraw(ws);
+}
+static void upd_run(mm_ws *ws, const char *originals)
+{
+    free(g_upd_log); g_upd_log = NULL; g_upd_n = 0;
+    if (mm_update_start(&g_upd, originals)) { msgbox(NULL, "Software Update", "There was a problem updating MusicMatch Jukebox.\nPlease try again."); return; }
+    open_modal(ws, 9400);
+    mm_ws_slot_timer(ws, MM_WS_SLOT_UPDATE, 200, upd_tick);
+}
+static void upd_originals_picked(void *u, const char *path, const char *err)
+{
+    mm_ws *ws = u;
+    if (!path) { if (err) msgbox(NULL, "Software Update", err); return; }
+    if (!mm_update_originals_ok(path)) { msgbox(NULL, "Software Update", "That folder does not hold the MusicMatch Jukebox 6.0 installer (mmatch60.exe)."); return; }
+    mm_settings_set_str("Update", "OriginalFolder", path);
+    mm_settings_save();
+    upd_run(ws, path);
+}
+static void upd_status_tick(void *u, mm_ws *ws)
+{
+    (void)u;
+    mm_ws_slot_timer(ws, MM_WS_SLOT_UPDATE, 0, NULL);
+    if (!g_modal || mm_modal_id(g_modal) != 239) return;
+    mm_dlg *d = mm_modal_dialog(g_modal);
+    if (g_upd_rev <= mm_update_local_rev()) {
+        mm_dlg_set_text(d, 0, 1472, "No later versions are available at this time.\nPlease try again later.");
+        mm_dlg_set_visible(d, 0, 2, 1);
+        mm_ws_redraw(ws);
+        return;
+    }
+    modal_close(ws);
+    if (mm_update_where(&g_upd)) { msgbox(NULL, "Software Update", "This copy was neither run from a git clone nor installed with make install, so it cannot update itself."); return; }
+    const char *o = mm_settings_get_str("Update", "OriginalFolder");
+    if (g_upd.folder) upd_run(ws, NULL);
+    else if (o && mm_update_originals_ok(o)) upd_run(ws, o);
+    else mm_portal_open_folder("Select the folder with the original files", NULL, upd_originals_picked, ws);
+}
+static void upd_status_open(void *u, mm_ws *ws)
+{
+    (void)u;
+    open_modal(ws, 239);
+    mm_ws_slot_timer(ws, MM_WS_SLOT_UPDATE, 500, upd_status_tick);
+}
+static void upd_start(mm_ws *ws)
+{
+    if (mm_update_remote_rev(&g_upd_rev)) { msgbox(NULL, "Software update", "It appears that you are not connected to the Internet.\nPlease click OK, connect your PC to the internet\n and try again."); return; }
+    open_modal(ws, 238);
+}
 static void lib_to_playlist(mm_ws *ws, int play)
 {
     if (!g_lib || !g_mw) return;
@@ -2169,6 +2300,24 @@ static void modal_done(mm_ws *ws, int id, int ok)
             for (int i = 0; i < n; i++) cp[i] = strdup(paths[i]);
             modal_close(ws);
             add_start(ws, cp, n, rec);
+            for (int i = 0; i < n; i++) free(cp[i]);
+            free(cp);
+        }
+        break;
+    case 161:
+        if (ok && g_mw) { mm_mainwnd_restyle(g_mw); mm_ws_redraw(ws); }
+        break;
+    case 238:
+        if (ok) mm_ws_slot_timer(ws, MM_WS_SLOT_UPDATE, 10, upd_status_open);
+        break;
+    case 182:
+        if (ok) {
+            char **paths; int rec;
+            int n = mm_modal_paths(g_modal, &paths, &rec);
+            char **cp = calloc((size_t)n + 1, sizeof *cp);
+            for (int i = 0; i < n; i++) cp[i] = strdup(paths[i]);
+            modal_close(ws);
+            add_start(ws, cp, n, 0);
             for (int i = 0; i < n; i++) free(cp[i]);
             free(cp);
         }
@@ -2758,7 +2907,7 @@ static void pr_print(mm_ws *ws)
         g_ext = NULL; g_pd = NULL;
         modal_close(ws);
         g_pd = keep;
-        mm_portal_save_file("Print to File", "MusicFire Matchbox Print Job.pdf", pr_saved, ws);
+        mm_portal_save_file("Print to File", "MusicFire Matchbox Print Job.pdf", NULL, pr_saved, ws);
         portal_watch(ws);
         return;
     }
@@ -3459,8 +3608,23 @@ static int lib_command(mm_ws *ws, int cmd)
         return 1;
     }
     case 32878:
-        mm_portal_save_file("Please specify the name and location for your new library", "Music Library.ddf", lib_new_picked, ws);
+        mm_portal_save_file("Please specify the name and location for your new library", "Music Library.ddf", NULL, lib_new_picked, ws);
         return 1;
+    case 32880: {
+        char dir[1100];
+        snprintf(dir, sizeof dir, "%s", g_lib ? g_lib->file : "");
+        char *sl = strrchr(dir, '/');
+        if (sl) *sl = 0; else dir[0] = 0;
+        mm_portal_save_file("Save Music Library", NULL, dir, lib_saveas_picked, ws);
+        return 1;
+    }
+    case 32882: mm_portal_save_file("Export Music Library", NULL, NULL, lib_export_picked, ws); return 1;
+    case 32883: {
+        static const char *const globs[] = { "*.txt", "*.TXT", NULL };
+        mm_portal_open_file("Import Music Library", "Text Files (*.txt)", globs, lib_import_picked, ws);
+        return 1;
+    }
+    case 33246: open_modal(ws, 182); return 1;
     case 32881:
         yesno(ws, -2, "Are you sure you want to clear the current music library?");
         return 1;
@@ -3481,7 +3645,7 @@ static int lib_command(mm_ws *ws, int cmd)
     case 33258: lib_edit_tags(ws, 1); return 1;
     case 32917: art_copy(ws); return 1;
     case 32916: art_paste(ws); return 1;
-    case 33239: lib_preview(ws); return 1;
+    case 33239: case 32887: lib_preview(ws); return 1;
     case 32922: lib_remove_tag(ws); return 1;
     case 33240: print_command(ws, 0); return 1;
     case 33232: print_command(ws, 0); return 1;
@@ -4123,9 +4287,30 @@ static void app_command(mm_ws *ws, int cmd)
         mm_ws_redraw(ws);
         return;
     }
+    case 32806: upd_start(ws); return;
+    case 32913: open_modal(ws, 161); return;
+    case 32807: {
+        char p[1100], a[PATH_MAX], u[PATH_MAX + 16];
+        snprintf(p, sizeof p, "%s/Help/index.html", g_data ? g_data : "data");
+        if (!realpath(p, a)) { msgbox(NULL, "MusicFire Matchbox", "There was an error launching the documentation.\n\nBe sure Internet Explorer 4 or greater is installed."); return; }
+        snprintf(u, sizeof u, "file://%s", a);
+        open_url(u);
+        return;
+    }
+    case 32953: {
+        if (!g_rec_open || !g_rec) {
+            msgbox(NULL, "MusicFire Matchbox", "This operation requires the Recorder Component window to be open.\nPlease open it by clicking the Player's Recorder button\nor Menu item Options\\View\\Show Recorder.");
+            return;
+        }
+        const char *rd = getenv("XDG_RUNTIME_DIR");
+        char p[1100], u[1200];
+        snprintf(p, sizeof p, "%s/mfmb-musicbrainz.html", rd && *rd ? rd : "/tmp");
+        if (mm_recorder_mb_seed(g_rec, p) > 0) { snprintf(u, sizeof u, "file://%s", p); open_url(u); }
+        return;
+    }
     case 32817: case 32819: case 32820: case 32821: case 32822: case 32823:
     case 32825: case 32826: case 32827: case 32828: case 32829: case 32830: case 32831:
-    case 32832: case 32833: case 32834: case 32835:
+    case 32832: case 32833: case 32834: case 32835: case 34110: case 34111: case 34112:
         if (!g_rec_open && cmd == 32817) rec_show(ws, 1);
         if (!g_rec) { mm_recorder_cb cb = { NULL, rec_track_done, rec_session, msgbox }; cd_monitor(ws, 1); g_rec = mm_recorder_new(g_theme, g_mon, cb); }
         if (mm_recorder_command(g_rec, cmd)) mm_ws_redraw(ws);

@@ -17,6 +17,7 @@ void mm_recorder_set_theme(mm_recorder *r, mm_theme *t);
 int mm_recorder_sync(mm_recorder *r);
 int mm_recorder_action(mm_recorder *r, int act, int arg);
 int mm_recorder_command(mm_recorder *r, int cmd);
+int mm_recorder_mb_seed(mm_recorder *r, const char *path);
 int mm_recorder_fd(const mm_recorder *r);
 int mm_recorder_events(mm_recorder *r);
 int mm_recorder_active(const mm_recorder *r);

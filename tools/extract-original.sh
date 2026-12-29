@@ -15,7 +15,7 @@ mkdir -p "$DEST/Skins" "$DEST/Resources" "$DEST/icons" "$DEST/HTML_HELP" "$DEST/
          "$DEST/JewelCase" "$DEST/Plugins/Visual_WA"
 cp -R "$RES/." "$DEST/"
 7z x -y -o"$TMP/sfx" "$EXE" >/dev/null
-for g in MmjbMainGroup HTML_HELP NetMusic Images JewelCase Database TrackList Visualizations; do
+for g in MmjbMainGroup HTML_HELP Help NetMusic Images JewelCase Database TrackList Visualizations; do
     mkdir -p "$TMP/g/$g"
     (cd "$TMP/g/$g" && unshield -g "$g" -d . x "$TMP/sfx/data1.cab" >/dev/null)
 done
@@ -49,6 +49,34 @@ for f in "3D_LOGO's_linear_jukebox.gif" 3D_LOGO_linear.gif Add_Music_Files.htm "
          rip3.gif sound.gif tips.txt upgrade2.gif; do
     cp "$(find1 HTML_HELP "$f")" "$DEST/HTML_HELP/"
 done
+CHM=$(find1 Help mmjb.chm)
+[ -n "$CHM" ] || { echo "mmjb.chm not found in $EXE" >&2; exit 1; }
+7z x -y -o"$DEST/Help" "$CHM" >/dev/null
+python3 - "$DEST/Help" <<'PY'
+import html, os, re, shutil, struct, sys
+d = sys.argv[1]
+b = open(os.path.join(d, '#SYSTEM'), 'rb').read()
+p, top, title = 4, 'About_MusicMatch_Jukebox.htm', 'MusicMatch Jukebox - 6.0'
+while p + 4 <= len(b):
+    c, l = struct.unpack('<HH', b[p:p + 4]); v = b[p + 4:p + 4 + l].split(b'\0')[0].decode('latin-1'); p += 4 + l
+    if c == 2: top = v
+    if c == 3: title = v
+out = []
+for tok in re.findall(r'<ul>|</ul>|<object type="text/sitemap">.*?</object>', open(os.path.join(d, 'MMJB.hhc'), encoding='latin-1').read(), re.S | re.I):
+    if tok.lower() == '<ul>': out.append('<ul>'); continue
+    if tok.lower() == '</ul>': out.append('</ul>'); continue
+    name = re.search(r'name="Name" value="([^"]*)"', tok, re.I); loc = re.search(r'name="Local" value="([^"]*)"', tok, re.I)
+    n = html.escape(html.unescape(name.group(1)).strip()) if name else ''
+    out.append('<li><a href="%s" target="topic">%s</a>' % (html.escape(loc.group(1)), n) if loc else '<li><b>%s</b>' % n)
+for f in os.listdir(d):
+    if f[0] in '#$':
+        q = os.path.join(d, f); shutil.rmtree(q) if os.path.isdir(q) else os.remove(q)
+open(os.path.join(d, 'index.html'), 'w', encoding='latin-1').write(
+    '<!DOCTYPE html><html><head><meta charset="windows-1252"><title>%s</title><style>body{margin:0;display:flex;height:100vh;font:13px sans-serif}'
+    'nav{width:280px;overflow:auto;border-right:1px solid #999;padding:4px}nav ul{padding-left:16px;margin:0}'
+    'iframe{flex:1;border:0}</style></head><body><nav>%s</nav><iframe name="topic" src="%s"></iframe></body></html>\n'
+    % (html.escape(title), '\n'.join(out), html.escape(top)))
+PY
 for id in 141 142 155 184 186 192 204 222 245 246 247 248 249 250 251 252 253 254 255 256 257 258 \
           278 281 282 283 308 309 316 317 318 326 1023 1024 1025; do
     wrestool -x --type=2 --name=$id "$MMJB" > "$DEST/Resources/mmjb_$id.bmp"

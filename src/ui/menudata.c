@@ -91,6 +91,10 @@ static const mm_menu_def menu_105_3_2[] = {
     { "Custom &VBR", 32833, 0, NULL, 0 },
     { "Cu&stom CBR", 32834, 0, NULL, 0 },
     { "&Custom Windows Media", 32835, 0, NULL, 0 },
+    { NULL, 0, MM_MD_SEPARATOR, NULL, 0 },
+    { "&Ogg Vorbis", 34110, 0, NULL, 0 },
+    { "&FLAC", 34111, 0, NULL, 0 },
+    { "O&pus", 34112, 0, NULL, 0 },
 };
 static const mm_menu_def menu_105_3[] = {
     { "&Control", 0, 0, menu_105_3_0, sizeof menu_105_3_0 / sizeof menu_105_3_0[0] },

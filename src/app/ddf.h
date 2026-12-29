@@ -12,6 +12,8 @@ typedef struct mm_ddfx {
 enum { MM_DDF_OK = 0, MM_DDF_EOPEN = -1, MM_DDF_EPRE4X = -2, MM_DDF_EV1 = -3 , MM_DDF_EFORMAT = -4 };
 int mm_ddf_load(const char *path, mm_library *l);
 int mm_ddf_save(const char *path, const mm_library *l);
+int mm_ddf_export(const char *path, const mm_library *l);
+int mm_ddf_import(const char *path, mm_library *l);
 int mm_ddf_create(const char *path);
 void mm_ddfx_free(mm_ddfx *x);
 typedef struct mm_ddf_v1 mm_ddf_v1;

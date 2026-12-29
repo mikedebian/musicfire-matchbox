@@ -29,6 +29,7 @@ typedef struct {
     int colw[8], ncolw;
 } mm_liststyle;
 void mm_liststyle_get(mm_theme *t, const char *list, mm_liststyle *s);
+int mm_text_size(void);
 void mm_liststyle_back(mm_canvas *c, mm_rect r, const mm_liststyle *s);
 void mm_liststyle_row(mm_canvas *c, mm_rect r, const mm_liststyle *s, int index, int selected);
 int mm_liststyle_header(mm_canvas *c, mm_rect cell, const mm_liststyle *s);

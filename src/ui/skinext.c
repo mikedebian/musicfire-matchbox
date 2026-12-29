@@ -1,5 +1,7 @@
 #include "skinext.h"
 #include "controls.h"
+#include "../gfx/text.h"
+#include "../app/settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +77,21 @@ void mm_liststyle_get(mm_theme *t, const char *list, mm_liststyle *s)
     if (s->ncolw > 0 && strcasecmp(list, "Database")) s->ncolw = 0;
     s->has_seltext = argb(lkey(t, list, "SelTextColor"), &s->seltext);
     s->on = any || s->decor[0] || s->row || s->header;
+    int pt = mm_text_size();
+    if (pt) {
+        char face[48] = "Arial", wt[32] = "FW_NORMAL";
+        sscanf(s->font, "%47[^,],%*d,%31s", face, wt);
+        snprintf(s->font, sizeof s->font, "%s,%d,%s", face, pt, wt);
+        int a = 0, d = 0;
+        mm_text_metrics(mm_font_get(s->font), &a, &d);
+        if (a + d > 0) s->rowh = a + d + 1;
+    }
+}
+int mm_text_size(void)
+{
+    const char *v = mm_settings_get_str("MainApp", "FontSize");
+    int n = v ? atoi(v) : 0;
+    return n > 5 && n < 13 ? n : 0;
 }
 static const mm_canvas *scaled(const mm_canvas *src, int w, int h)
 {

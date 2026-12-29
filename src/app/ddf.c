@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 static const uint16_t cp_hi[32] = {
@@ -358,6 +359,13 @@ static void wstr(wr *w, const char *utf8)
     free(cp);
 }
 static const char *nz(const char *s) { return s && *s ? s : NULL; }
+static const char *track_str(const mm_libtrack *t, char tr[16])
+{
+    if (t->ddf && t->ddf->track_s && atoi(t->ddf->track_s) == t->tag.track) return t->ddf->track_s;
+    if (t->tag.track <= 0) return NULL;
+    snprintf(tr, 16, "%d", t->tag.track);
+    return tr;
+}
 int mm_ddf_save(const char *path, const mm_library *l)
 {
     wr w = { 0 };
@@ -370,10 +378,8 @@ int mm_ddf_save(const char *path, const mm_library *l)
         if (t->cd) continue;
         const mm_ltag *g = &t->tag;
         const mm_ddfx *x = t->ddf;
-        char tr[16] = "", yr[16] = "";
-        const char *track = NULL, *year = NULL;
-        if (x && x->track_s && atoi(x->track_s) == g->track) track = x->track_s;
-        else if (g->track > 0) { snprintf(tr, sizeof tr, "%d", g->track); track = tr; }
+        char tr[16], yr[16] = "";
+        const char *track = track_str(t, tr), *year = NULL;
         if (x && x->year_s && atoi(x->year_s) == g->year) year = x->year_s;
         else if (g->year > 0) { snprintf(yr, sizeof yr, "%d", g->year); year = yr; }
         w32(&w, 0x40);
@@ -410,4 +416,97 @@ int mm_ddf_create(const char *path)
     memcpy(l.ddf_hdr, "6.00.4044", 9);
     l.ddf_hdr[0xc] = 2;
     return mm_ddf_save(path, &l);
+}
+static void xfield(FILE *f, const char *s)
+{
+    fputc('\t', f);
+    if (!s || !*s) return;
+    size_t n = strlen(s) + 1;
+    char *cp = malloc(n);
+    if (!cp) return;
+    mm_ddf_utf8_to_cp(s, cp, n);
+    for (char *p = cp; *p; p++) fputc(*p == '\r' || *p == '\n' || *p == '\t' ? ' ' : *p, f);
+    free(cp);
+}
+int mm_ddf_export(const char *path, const mm_library *l)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    for (int i = 0; i < l->n; i++) {
+        const mm_libtrack *t = &l->t[i];
+        if (t->cd) continue;
+        const mm_ltag *g = &t->tag;
+        char tr[16], ms[16];
+        snprintf(ms, sizeof ms, "%d", t->ms);
+        fputc('0', f);
+        xfield(f, t->path); xfield(f, g->tempo); xfield(f, g->mood); xfield(f, g->situation); xfield(f, g->pref);
+        xfield(f, NULL); xfield(f, NULL);
+        xfield(f, g->title); xfield(f, g->artist); xfield(f, g->album); xfield(f, g->genre); xfield(f, track_str(t, tr));
+        xfield(f, NULL); xfield(f, NULL);
+        xfield(f, g->file_url); xfield(f, g->artist_url); xfield(f, g->commercial); xfield(f, ms);
+        fputs("\t \r\n", f);
+    }
+    return fclose(f) ? -1 : 0;
+}
+typedef struct { char *f[19]; } xline;
+static int probe_ext(const char *p)
+{
+    const char *e = strrchr(p, '.');
+    return e && (!strcasecmp(e, ".mp3") || !strcasecmp(e, ".mp2") || !strcasecmp(e, ".wma") || !strcasecmp(e, ".asf"));
+}
+static void xu(const char *s, char *o, size_t n) { mm_ddf_cp_to_utf8((const unsigned char *)(s ? s : ""), s ? strlen(s) : 0, o, n); }
+static void xput(mm_library *l, xline *x)
+{
+    char path[1024], num[32];
+    mm_fileinfo fi;
+    memset(&fi, 0, sizeof fi);
+    mm_tag *g = &fi.t;
+    xu(x->f[1], path, sizeof path);
+    xu(x->f[2], g->tempo, sizeof g->tempo); xu(x->f[3], g->mood, sizeof g->mood);
+    xu(x->f[4], g->situation, sizeof g->situation); xu(x->f[5], g->pref, sizeof g->pref);
+    xu(x->f[8], g->title, sizeof g->title); xu(x->f[9], g->artist, sizeof g->artist);
+    xu(x->f[10], g->album, sizeof g->album); xu(x->f[11], g->genre, sizeof g->genre);
+    xu(x->f[12], num, sizeof num); g->track = atoi(num);
+    xu(x->f[15], g->file_url, sizeof g->file_url); xu(x->f[16], g->artist_url, sizeof g->artist_url);
+    xu(x->f[17], g->commercial, sizeof g->commercial);
+    xu(x->f[18], num, sizeof num); fi.ms = atoi(num);
+    struct stat st;
+    if (probe_ext(path) && !stat(path, &st)) {
+        mm_fileinfo r;
+        if (mm_tags_read(path, &r)) r.ms = r.kbps = 0;
+        fi.ms = r.ms; fi.kbps = r.kbps;
+    }
+    int i = mm_lib_find(l, path);
+    if (i >= 0) mm_lib_remove(l, i);
+    mm_lib_put(l, path, &fi, NULL);
+}
+int mm_ddf_import(const char *path, mm_library *l)
+{
+    unsigned char *b; size_t n;
+    if (read_all(path, &b, &n)) return MM_DDF_EOPEN;
+    xline *ln = NULL; int nl = 0, r = 0;
+    size_t i = 0;
+    while (i < n) {
+        size_t s = i; int tabs = 0;
+        while (i < n && tabs < 19) if (b[i++] == '\t') tabs++;
+        if (tabs < 19) { if (i > s) r = MM_DDF_EFORMAT; break; }
+        size_t e = i;
+        i = n - i < 3 ? n : i + 3;
+        xline *y = realloc(ln, (size_t)(nl + 1) * sizeof *ln);
+        if (!y) { r = MM_DDF_EOPEN; break; }
+        ln = y;
+        xline *x = &ln[nl++];
+        for (int k = 0; k < 19; k++) {
+            size_t q = s;
+            while (q < e && b[q] != '\t') q++;
+            x->f[k] = q > s ? strndup((const char *)b + s, q - s) : NULL;
+            s = q + 1;
+        }
+        if (!x->f[1]) { r = MM_DDF_EOPEN; break; }
+    }
+    free(b);
+    if (r != MM_DDF_EOPEN) for (int k = 0; k < nl; k++) xput(l, &ln[k]);
+    for (int k = 0; k < nl; k++) for (int j = 0; j < 19; j++) free(ln[k].f[j]);
+    free(ln);
+    return r;
 }

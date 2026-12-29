@@ -38,5 +38,6 @@ const char *mm_modal_open_notice(mm_modal *m);
 void mm_modal_set_skins(char **names, int n, int cur, int def);
 int mm_modal_skin_selected(mm_modal *m);
 void mm_modal_dsp_scanned(mm_modal *m);
+void mm_modal_scan_folder(mm_modal *m, const char *path);
 const char *mm_modal_dsp_choice(mm_modal *m);
 #endif

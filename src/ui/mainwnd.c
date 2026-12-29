@@ -1,6 +1,7 @@
 #include "mainwnd.h"
 #include <linux/input-event-codes.h>
 #include "libgrid.h"
+#include "dialog.h"
 #include <math.h>
 #include <time.h>
 #include <stdlib.h>
@@ -279,6 +280,13 @@ static void layout(mm_mainwnd *m)
     mm_rect c;
     m->gl_dx = mm_ctl_rect(t, "GL_CloseButton", pw, ph, &c) ? (pw - closex) - (c.x + c.w) : 0;
 }
+void mm_mainwnd_restyle(mm_mainwnd *m)
+{
+    mm_liststyle_get(m->theme, "Database", &m->ls_db);
+    mm_liststyle_get(m->theme, "Playlist", &m->ls_pl);
+    mm_libgrid_metrics(m->ls_db.rowh, mm_sb_width(m->theme), m->ls_db.font);
+    mm_dlg_set_grid_pt(mm_text_size());
+}
 int mm_mainwnd_init(mm_mainwnd *m, mm_theme *t, int show_expansion)
 {
     const mm_ini *ini = mm_theme_ini(t);
@@ -289,9 +297,7 @@ int mm_mainwnd_init(mm_mainwnd *m, mm_theme *t, int show_expansion)
     m->folder_icon = fi; m->folder_mask = fm; m->folder_hot = fh; m->folder_hot_mask = fhm;
     m->note_icon = ni; m->note_mask = nm; m->cd_icon = ci; m->cd_mask = cm;
     m->theme = t;
-    mm_liststyle_get(t, "Database", &m->ls_db);
-    mm_liststyle_get(t, "Playlist", &m->ls_pl);
-    mm_libgrid_metrics(m->ls_db.rowh, mm_sb_width(t), m->ls_db.font);
+    mm_mainwnd_restyle(m);
     m->sbw = mm_sb_width(t);
     m->mode = MM_MODE_FULL;
     for (int i = 0; i < MM_SL_COUNT; i++) m->sl[i] = (mm_slider){ 0 };

@@ -188,7 +188,7 @@ static void *rip_thread(void *u)
     cdrom_paranoia_t *par = NULL;
     if (!r->c.analog) {
         mm_cd_speed_result sr;
-        int ok = mm_cd_set_speed(cdio, r->c.speed, &sr) == 0;
+        mm_cd_set_speed(cdio, r->c.speed, &sr);
         par = cdio_paranoia_init(drv);
         cdio_paranoia_modeset(par, r->c.paranoia ? (PARANOIA_MODE_FULL ^ PARANOIA_MODE_NEVERSKIP) : PARANOIA_MODE_DISABLE);
     }

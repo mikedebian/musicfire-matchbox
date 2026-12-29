@@ -101,4 +101,6 @@ enum { MM_DK_PUSH, MM_DK_CHECK, MM_DK_RADIO, MM_DK_GROUP, MM_DK_STATIC, MM_DK_ED
 int mm_dlg_kind(const mm_dlg *d, int page, int id);
 void mm_dlg_set_page(mm_dlg *d, int page);
 void mm_dlg_set_dirty(mm_dlg *d, int dirty);
+void mm_dlg_set_grid_pt(int pt);
+void mm_dlg_edit_set_top(mm_dlg *d, int page, int id, int top);
 #endif

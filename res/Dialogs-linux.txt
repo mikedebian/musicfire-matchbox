@@ -1,3 +1,6 @@
+dialog 9400 0 0 320 200 80c800c0 8 "MS Sans Serif" "Software Update"
+ctl "Edit" 9401 7 7 306 166 50a00844 ""
+ctl "Button" 2 263 179 50 14 50010000 "&Close"
 dialog 9110 0 0 300 338 80c800c0 8 "MS Sans Serif" "Lyrics Providers"
 ctl "Static" -1 7 6 200 8 50020000 "Lyrics providers, asked in this order:"
 ctl "ListBox" 9111 7 16 200 62 50a10001 ""

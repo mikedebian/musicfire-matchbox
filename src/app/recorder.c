@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "../audio/chime.h"
 #include "../cd/cdspeed.h"
+#include "mbz.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -350,19 +351,64 @@ int mm_recorder_command(mm_recorder *r, int cmd)
     case 32822: return mm_recorder_action(r, MM_RA_ALL, 0);
     case 32823: return mm_recorder_action(r, MM_RA_NONE_SEL, 0);
     }
-    for (size_t i = 0; i < sizeof q / sizeof q[0]; i++)
-        if (q[i].cmd == cmd) {
-            for (size_t k = 0; k < sizeof q / sizeof q[0]; k++) {
-                char key[32]; snprintf(key, sizeof key, "148.%d", q[k].radio);
-                mm_settings_set_str("Settings", key, k == i ? "1" : "0");
-            }
-            static const int fmt[] = { 9141, 9144, 9146 };
-            for (size_t k = 0; k < sizeof fmt / sizeof *fmt; k++) { char key[32]; snprintf(key, sizeof key, "148.%d", fmt[k]); mm_settings_set_str("Settings", key, "0"); }
-            mm_settings_save();
-            mm_recorder_settings_changed(r);
-            return 1;
+    static const int fmt[] = { 9141, 9144, 9146 };
+    int f = cmd - 34110;
+    for (size_t i = 0; i < sizeof q / sizeof q[0]; i++) {
+        if (q[i].cmd != cmd && (f < 0 || f > 2)) continue;
+        for (size_t k = 0; k < sizeof q / sizeof q[0]; k++) {
+            char key[32]; snprintf(key, sizeof key, "148.%d", q[k].radio);
+            mm_settings_set_str("Settings", key, k == i && f < 0 ? "1" : "0");
         }
+        for (int k = 0; k < 3; k++) { char key[32]; snprintf(key, sizeof key, "148.%d", fmt[k]); mm_settings_set_str("Settings", key, k == f ? "1" : "0"); }
+        mm_settings_save();
+        mm_recorder_settings_changed(r);
+        return 1;
+    }
     return 0;
+}
+static void hattr(FILE *f, const char *name, const char *v)
+{
+    fprintf(f, "<input type=\"hidden\" name=\"%s\" value=\"", name);
+    for (; v && *v; v++) {
+        if (*v == '&') fputs("&amp;", f);
+        else if (*v == '"') fputs("&quot;", f);
+        else if (*v == '<') fputs("&lt;", f);
+        else if (*v == '>') fputs("&gt;", f);
+        else fputc(*v, f);
+    }
+    fputs("\">\n", f);
+}
+int mm_recorder_mb_seed(mm_recorder *r, const char *path)
+{
+    const mm_cd_disc *d = &r->disc;
+    if (d->ntracks < 1) return 0;
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    fputs("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>MusicBrainz</title></head>"
+          "<body onload=\"document.forms[0].submit()\"><form method=\"post\" action=\"https://musicbrainz.org/release/add\" accept-charset=\"utf-8\">\n", f);
+    char k[96], v[64];
+    hattr(f, "name", d->album);
+    hattr(f, "artist_credit.names.0.name", d->artist);
+    if (!r->line) hattr(f, "mediums.0.format", "CD");
+    int n = 0;
+    for (int i = 0; i < d->ntracks; i++) {
+        if (!r->line && !d->t[i].audio) continue;
+        snprintf(k, sizeof k, "mediums.0.track.%d.name", n); hattr(f, k, d->t[i].title);
+        snprintf(k, sizeof k, "mediums.0.track.%d.number", n); snprintf(v, sizeof v, "%d", n + 1); hattr(f, k, v);
+        if (!r->line) { snprintf(k, sizeof k, "mediums.0.track.%d.length", n); snprintf(v, sizeof v, "%d", (int)(d->t[i].sectors * 1000LL / 75)); hattr(f, k, v); }
+        if (d->t[i].artist[0] && strcmp(d->t[i].artist, d->artist)) {
+            snprintf(k, sizeof k, "mediums.0.track.%d.artist_credit.names.0.name", n); hattr(f, k, d->t[i].artist);
+        }
+        n++;
+    }
+    hattr(f, "edit_note", "Seeded by MusicFire Matchbox.");
+    char id[32], toc[1400], url[1600];
+    if (!r->line && !mm_mb_discid(d, id, toc, sizeof toc)) {
+        snprintf(url, sizeof url, "https://musicbrainz.org/cdtoc/attach?id=%s&tracks=%d&toc=%s", id, n, toc);
+        hattr(f, "redirect_uri", url);
+    }
+    fputs("<noscript><input type=\"submit\" value=\"Continue to MusicBrainz\"></noscript></form></body></html>\n", f);
+    return fclose(f) ? 0 : n;
 }
 int mm_recorder_settings_changed(mm_recorder *r)
 {

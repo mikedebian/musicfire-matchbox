@@ -212,6 +212,7 @@ static int edit_scroll(ctl *k, const char *shown, size_t sp, int w)
     return cx;
 }
 static int row_h(const ctl *k);
+static mm_font *lfont(const ctl *k);
 #define HDR_H 17
 struct mm_dlg {
     char title[128];
@@ -1137,7 +1138,7 @@ static void draw_ctl(mm_dlg *d, mm_canvas *c, int pi, ctl *k, int ox, int oy)
                                     if (dx < tw && dy < in.h) cl.px[dy * cl.stride + dx] = p | 0xff000000u;
                                 }
                         tx = 2 + k->isz + 2;
-                        if (sel) mm_fill(&cl, (mm_rect){ tx - 1, y, mm_text_width(dfont(), k->items[i]) + 3, rh }, d->focus_id == k->t->id ? SELBG : FACE);
+                        if (sel) mm_fill(&cl, (mm_rect){ tx - 1, y, mm_text_width(lfont(k), k->items[i]) + 3, rh }, d->focus_id == k->t->id ? SELBG : FACE);
                     } else if (sel) mm_fill(&cl, (mm_rect){ 0, y, tw, rh }, d->focus_id == k->t->id ? SELBG : FACE);
                     if (k->ncols) {
                         uint32_t fg = sel && d->focus_id == k->t->id ? HILITE : TEXT;
@@ -1160,14 +1161,14 @@ static void draw_ctl(mm_dlg *d, mm_canvas *c, int pi, ctl *k, int ox, int oy)
                             char t[512];
                             snprintf(t, sizeof t, "%.*s", tab ? (int)(tab - cell) : (int)strlen(cell), cell);
                             int w = ci + 1 < k->ncols ? k->colw[ci] : tw - cx;
-                            mm_text_draw(&cl, dfont(), t, (mm_rect){ cx + 4, y, w - 6, rh }, MM_ALIGN_LEFT, fg);
+                            mm_text_draw(&cl, lfont(k), t, (mm_rect){ cx + 4, y, w - 6, rh }, MM_ALIGN_LEFT, fg);
                             cx += w;
                             cell = tab ? tab + 1 : NULL;
                         }
                         if (k->grid && k->checks)
                             mm_fill(&cl, (mm_rect){ k->colw[0] - 1, y, 1, rh }, SHADOW);
                     } else
-                    mm_text_draw(&cl, dfont(), k->items[i], (mm_rect){ tx, y, tw - tx - 2, rh }, MM_ALIGN_LEFT,
+                    mm_text_draw(&cl, lfont(k), k->items[i], (mm_rect){ tx, y, tw - tx - 2, rh }, MM_ALIGN_LEFT,
                                  sel && d->focus_id == k->t->id ? HILITE : TEXT);
                     if (d->focus_id == k->t->id && i == k->lcur)
                         for (int x = 0; x < tw; x += 2) { mm_fill(&cl, (mm_rect){ x, y, 1, 1 }, TEXT); mm_fill(&cl, (mm_rect){ x, y + rh - 1, 1, 1 }, TEXT); }
@@ -1283,7 +1284,21 @@ static int under(const ctl *k)
 {
     return (k->visible && k->kind == K_GROUP) || (k->kind == K_STATIC && k->img && !k->natural);
 }
-static int row_h(const ctl *k) { return k->kind == K_TREE ? 16 : k->istrip ? k->isz + 1 : k->ncols ? 16 : 13; }
+static int g_grid_pt;
+void mm_dlg_set_grid_pt(int pt) { g_grid_pt = pt; }
+static mm_font *lfont(const ctl *k)
+{
+    char f[48];
+    int pt = k->grid ? g_grid_pt : 0;
+    if (!pt) return dfont();
+    snprintf(f, sizeof f, "MS Sans Serif,%d,FW_NORMAL", pt);
+    return mm_font_get(f);
+}
+static int row_h(const ctl *k)
+{
+    if (k->grid && g_grid_pt) { int a = 0, d = 0; mm_text_metrics(lfont(k), &a, &d); if (a + d > 0) return a + d + 1; }
+    return k->kind == K_TREE ? 16 : k->istrip ? k->isz + 1 : k->ncols ? 16 : 13;
+}
 void mm_dlg_render(mm_dlg *d, mm_canvas *c)
 {
     mm_fill(c, (mm_rect){ 0, 0, c->w, c->h }, FACE);
@@ -1838,6 +1853,7 @@ void mm_dlg_list_set_columns(mm_dlg *d, int page, int id, const char *const *tit
 int mm_dlg_list_checked(mm_dlg *d, int page, int id, int i) { ctl *c = find(d, page, id); return c && c->ichk && i >= 0 && i < c->nitems ? c->ichk[i] : 0; }
 void mm_dlg_list_set_checked(mm_dlg *d, int page, int id, int i, int on) { ctl *c = find(d, page, id); if (c && c->ichk && i >= 0 && i < c->nitems) c->ichk[i] = on ? 1 : 0; }
 void mm_dlg_list_set_grid(mm_dlg *d, int page, int id, int on) { ctl *c = find(d, page, id); if (c) c->grid = on; }
+void mm_dlg_edit_set_top(mm_dlg *d, int page, int id, int top) { ctl *c = find(d, page, id); if (c) c->etop = top; }
 void mm_dlg_set_spin_range(mm_dlg *d, int page, int id, int min, int max)
 {
     ctl *c = find(d, page, id);
