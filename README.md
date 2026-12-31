@@ -1,10 +1,11 @@
 # MusicFire Matchbox
 
-A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no Wine and contains none of the original program. Skins, dialogs and help pages are taken at build time from your own copy of the installer.
+A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no Wine and contains none of the original program. Skins, dialogs and help pages are taken at build time **from your own copy of the installer.**
+
+**See the section named 'Original files' below on how to obtain the original files required for this project.**
+
+
 Although some websites and services are no longer available, MFMB aims to recreate the original application as faithfully as possible, with a few additional quality-of-life improvements. See **"What's new compared to the original"** below.
-
-## See the section named 'Original files' below.
-
 
 ![MusicFire Matchbox with the default skin](screenshots/mmjb.png)
 
