@@ -1,21 +1,46 @@
 # MusicFire Matchbox
 
 A native Linux rebuild of MusicMatch Jukebox 6.0 for Wayland and X11. It uses no Wine and contains none of the original program. Skins, dialogs and help pages are taken at build time from your own copy of the installer.
+Although some websites and services are no longer available, MFMB aims to recreate the original application as faithfully as possible, with a few additional quality-of-life improvements. See **"What's new compared to the original"** below.
+
 ## See the section named 'Original files' below.
 
 
 ![MusicFire Matchbox with the default skin](screenshots/mmjb.png)
 
+## What works
+
+MFMB uses the original MusicMatch Jukebox installer and preserves the original application's functionality wherever possible, with the exception of features that are no longer necessary or supported.
+
+## What has been removed
+
+Help Menu:
+
+- Purchase Upgrades
+- Registration
+- Request Technical Support
+- Online Satisfaction Survey
+
+Options Menu:
+
+- Add New Features
+- Download Skins
+
+Miscellaneous:
+
+- Magnetic window snapping between windows while resizing (not currently supported under Wayland).
 
 ## What's new compared to the original
 
-- Update the software from within MusicFire Matchbox.
+Note: Many of the original services and websites are gone, so I've had to replace them.
+
+- Update the software from within MusicFire Matchbox to the latest version, from the working directory or the install.
 - Added a new skin (Aqua) alongside the original. See below!
-- Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV
+- Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV.
 - Plays more video file types than the original did.
-- Super Tagging: fills in missing track details from MusicBrainz, showing every change before it is saved
-- Album art and the ONLINE pages come from MusicBrainz
-- CD names come from a freedb-compatible server such as gnudb
+- Super Tagging: fills in missing track details from MusicBrainz, showing every change before it is saved. (Feature from version 7)
+- Album art and the ONLINE pages come from MusicBrainz.
+- CD names come from a freedb-compatible server such as gnudb.
 - Lyrics, from built-in and custom providers.
 - Settings has new Hardware and Encoding pages (sound output, CD drive, recording input, new formats)
 - Sound Enhancement with LV2 audio effects
