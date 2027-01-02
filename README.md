@@ -36,6 +36,7 @@ Miscellaneous:
 Note: Many of the original services and websites are gone, so I've had to replace them.
 
 - Update the software from within MusicFire Matchbox to the latest version, from the working directory or the install.
+- Radio station uses API from radio-browser.info.
 - Added a new skin (Aqua) alongside the original. See below!
 - Plays and records FLAC, Ogg Vorbis and Opus, besides MP3 and WAV.
 - Plays more video file types than the original did.
