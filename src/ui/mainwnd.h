@@ -65,6 +65,7 @@ typedef struct {
     int begin_resize;
     int detach;
     int idle;
+    int radio_play;
 } mm_req;
 typedef struct {
     mm_theme *theme;
@@ -138,7 +139,7 @@ typedef struct {
     void *page_user;
     int np_online;
     const mm_radio_row *radio_rows; int nradio_rows;
-    int radio_first;
+    int radio_first, radio_sel, radio_follow;
     mm_rect page_rect; int page_win, page_ox, page_oy, page_drag;
     int vis_running;
     int grid_focus;

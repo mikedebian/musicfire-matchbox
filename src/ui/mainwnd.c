@@ -305,7 +305,7 @@ int mm_mainwnd_init(mm_mainwnd *m, mm_theme *t, int show_expansion)
     m->volume = 0.5;
     m->sl[MM_SL_VOLUME].level = m->sl[MM_SL_SMALL_VOLUME].level = 50;
     m->sl[MM_SL_VOLUME].valid = m->sl[MM_SL_SMALL_VOLUME].valid = 1;
-    m->cur_track = -1; m->click_row = -1; m->alt.cur = -1; m->pl_anchor = -1; m->pl_seen_cur = -2; m->pl_cursor = -1;
+    m->cur_track = -1; m->click_row = -1; m->alt.cur = -1; m->pl_anchor = -1; m->pl_seen_cur = -2; m->pl_cursor = -1; m->radio_sel = -1; m->radio_follow = 1;
     m->exp_target_h = mm_ini_int(ini, "Expansion", "ExpHeight", 450);
     m->exp_min_h = mm_ini_int(ini, "Expansion", "MinHeight", 150);
     m->exp_min_w = mm_ini_int(ini, "Expansion", "MinX", 0);
@@ -437,25 +437,39 @@ static void render_player(mm_mainwnd *m, mm_canvas *c)
             draw_tab(m, c, "PL_Tabs", tabs[i], win, pl0, m->exp_visible && m->exp_anim >= 0 && m->page == i,
                 MM_ACT_PAGE, i);
 }
-static void radio_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list, mm_font *f, uint32_t fg)
+static void radio_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list, mm_font *f, uint32_t fg, uint32_t hfg, uint32_t hbg)
 {
     int rh = m->ls_pl.rowh, rows = rh > 0 ? list.h / rh : 0, n = m->nradio_rows;
-    m->pl_list = (mm_rect){ list.x + g_ox, list.y + g_oy, list.w, list.h }; m->pl_win = g_win; m->pl_vis = rows; m->pl_sb = 0;
+    int sb = rows > 0 && n > rows;
+    mm_rect body = list;
+    if (sb) body.w -= m->sbw;
+    m->pl_list = (mm_rect){ list.x + g_ox, list.y + g_oy, list.w, list.h }; m->pl_win = g_win; m->pl_vis = rows; m->pl_sb = sb;
+    add_el(m, list, "#pl_list", MM_EL_PLIST, MM_ACT_NONE, 0);
     if (!n) {
         mm_liststyle_text(c, f, "Stations played on the Radio tab list their songs here.", (mm_rect){ list.x + 18, list.y, list.w - 18, rh },
                           MM_ALIGN_LEFT, fg, m->ls_pl.on ? &m->ls_pl : NULL);
         return;
     }
-    int first = n - rows; if (first < 0) first = 0;
-    m->radio_first = first;
-    for (int i = first, k = 0; i < n && k < rows; i++, k++) {
+    if (m->radio_follow) m->radio_first = n - rows;
+    if (m->radio_first > n - rows) m->radio_first = n - rows;
+    if (m->radio_first < 0) m->radio_first = 0;
+    for (int i = m->radio_first, k = 0; i < n && k < rows; i++, k++) {
         const mm_radio_row *rw = &m->radio_rows[i];
-        mm_rect r = { list.x, list.y + k * rh, list.w, rh };
-        if (m->ls_pl.on) mm_liststyle_row(c, r, &m->ls_pl, i, 0);
+        mm_rect r = { body.x, body.y + k * rh, body.w, rh };
+        int cur = i == m->radio_sel;
+        if (m->ls_pl.on) {
+            mm_liststyle_row(c, r, &m->ls_pl, i, cur);
+            if (cur && !m->ls_pl.has_sel) mm_fill(c, r, hbg);
+        } else if (cur) mm_fill(c, r, hbg);
         char txt[900];
         if (rw->artist[0]) snprintf(txt, sizeof txt, "%d  \"%s\" by %s  (%s, %s)", i + 1, rw->title, rw->artist, rw->station, rw->when);
         else snprintf(txt, sizeof txt, "%d  \"%s\"  (%s, %s)", i + 1, rw->title, rw->station, rw->when);
-        mm_liststyle_text(c, f, txt, (mm_rect){ r.x + 18, r.y, r.w - 18, rh }, MM_ALIGN_LEFT, fg, m->ls_pl.on ? &m->ls_pl : NULL);
+        mm_liststyle_text(c, f, txt, (mm_rect){ r.x + 18, r.y, r.w - 18, rh }, MM_ALIGN_LEFT, cur ? hfg : fg, m->ls_pl.on && !cur ? &m->ls_pl : NULL);
+    }
+    if (sb) {
+        mm_rect sr = { list.x + list.w - m->sbw, list.y, m->sbw, list.h };
+        if (mm_sb_skinned(m->theme)) mm_sb_draw(c, m->theme, sr, m->radio_first, n, rows, m->pl_sbhover, m->pl_sbdrag ? MM_SB_THUMB : m->pl_sbpress);
+        else mm_draw_vscroll(c, sr, m->radio_first, n, rows);
     }
 }
 static void playlist_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list)
@@ -469,7 +483,7 @@ static void playlist_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list)
     int rh = m->ls_pl.rowh, rows = list.h / rh;
     if (m->ls_pl.has_text) fg = m->ls_pl.text;
     if (m->ls_pl.has_seltext) hfg = m->ls_pl.seltext;
-    if (m->pl_tab == MM_PL_RADIO) { radio_rows(m, c, list, f, fg); return; }
+    if (m->pl_tab == MM_PL_RADIO) { radio_rows(m, c, list, f, fg, hfg, hbg); return; }
     int shown_active = m->pl_tab == m->play_list;
     const mm_track *tl = shown_active ? m->tracks : m->alt.t;
     int n = shown_active ? m->ntracks : m->alt.n;
@@ -1613,6 +1627,7 @@ void mm_mainwnd_track_position(mm_mainwnd *m, int elapsed_ms, int total_ms, doub
 }
 static mm_track *pl_shown(mm_mainwnd *m, int **n, int **cur, int **first)
 {
+    if (m->pl_tab == MM_PL_RADIO) { *n = &m->nradio_rows; *cur = &m->radio_sel; *first = &m->radio_first; return NULL; }
     int act = m->pl_tab == m->play_list;
     *n = act ? &m->ntracks : &m->alt.n;
     *cur = act ? &m->cur_track : &m->alt.cur;
@@ -1631,6 +1646,7 @@ static void pl_clamp(mm_mainwnd *m)
     pl_shown(m, &n, &cur, &first);
     if (*first > *n - m->pl_vis) *first = *n - m->pl_vis;
     if (*first < 0) *first = 0;
+    if (m->pl_tab == MM_PL_RADIO) m->radio_follow = *first >= *n - m->pl_vis;
 }
 static int pl_scrollbar(mm_mainwnd *m, int kind, int x, int y)
 {
@@ -1658,7 +1674,17 @@ static int pl_scrollbar(mm_mainwnd *m, int kind, int x, int y)
 }
 static void pl_press(mm_mainwnd *m, int y, int rclick, mm_req *r)
 {
-    if (m->pl_tab == MM_PL_RADIO) return;
+    if (m->pl_tab == MM_PL_RADIO) {
+        int i = m->radio_first + (y - m->pl_list.y) / m->ls_pl.rowh;
+        m->pl_focus = 1; r->redraw = 1;
+        if (i < 0 || i >= m->nradio_rows) { m->radio_sel = -1; return; }
+        m->radio_sel = i;
+        long long now = pl_now();
+        int dbl = !rclick && m->click_row == i && now - m->click_ms < 500;
+        m->click_row = dbl ? -1 : i; m->click_ms = now;
+        if (dbl) r->radio_play = i + 1;
+        return;
+    }
     int *n, *cur, *first;
     mm_track *t = pl_shown(m, &n, &cur, &first);
     int i = *first + (y - m->pl_list.y) / m->ls_pl.rowh;
@@ -1698,6 +1724,29 @@ mm_req mm_mainwnd_pl_key(mm_mainwnd *m, unsigned code, unsigned mods)
     mm_track *t = pl_shown(m, &n, &cur, &first);
     if (!*n) return r;
     int vis = m->pl_vis > 0 ? m->pl_vis : 1;
+    if (!t) {
+        int c = *cur >= 0 && *cur < *n ? *cur : *n - 1, to;
+        switch (code) {
+        case KEY_UP: to = *cur < 0 ? c : c - 1; break;
+        case KEY_DOWN: to = *cur < 0 ? c : c + 1; break;
+        case KEY_PAGEUP: to = c - vis; break;
+        case KEY_PAGEDOWN: to = c + vis; break;
+        case KEY_HOME: to = 0; break;
+        case KEY_END: to = *n - 1; break;
+        case KEY_ENTER: case KEY_KPENTER:
+            if (*cur >= 0) { r.radio_play = *cur + 1; r.redraw = 1; }
+            return r;
+        default: return r;
+        }
+        if (to < 0) to = 0;
+        if (to > *n - 1) to = *n - 1;
+        *cur = to;
+        if (to < *first) *first = to;
+        if (to >= *first + vis) *first = to - vis + 1;
+        pl_clamp(m);
+        r.redraw = 1;
+        return r;
+    }
     int c = m->pl_cursor >= 0 && m->pl_cursor < *n ? m->pl_cursor : *cur >= 0 && *cur < *n ? *cur : 0;
     int to;
     switch (code) {
@@ -1738,6 +1787,7 @@ mm_req mm_mainwnd_pl_command(mm_mainwnd *m, int id)
     mm_req r = req0();
     int *n, *cur, *first;
     mm_track *t = pl_shown(m, &n, &cur, &first);
+    if (!t) return r;
     int act = m->pl_tab == m->play_list;
     r.redraw = 1;
     switch (id) {
@@ -2011,6 +2061,7 @@ mm_req mm_mainwnd_pointer(mm_mainwnd *m, int win, int kind, int x, int y)
         if (m->nmenus > 0) { r.popup_close = 1; mm_mainwnd_menu_dismissed(m); }
         if (e && e->kind == MM_EL_PLIST && !(m->pl_sb && x >= m->pl_list.x + m->pl_list.w - m->sbw)) {
             pl_press(m, y, 1, &r);
+            if (m->pl_tab == MM_PL_RADIO) break;
             m->menu_win = win;
             open_menu(m, &r, 212, x, y, 1, 1);
             break;

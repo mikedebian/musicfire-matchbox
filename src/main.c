@@ -3523,7 +3523,7 @@ static mm_radiopage g_rp;
 static int g_rp_init;
 static unsigned g_rd_list, g_rd_pop, g_rd_logo, g_rd_np_logo, g_radio_gen, g_radio_meta;
 static int g_rd_limit = 100;
-static mm_radio_row *g_rhist; static int g_nrhist;
+static mm_radio_row *g_rhist; static mm_rstation *g_rhist_st; static int g_nrhist;
 static char g_rsearch_last[160];
 static void url_add(char *u, size_t n, const char *s);
 static void radio_mine(void)
@@ -3616,11 +3616,21 @@ static void radio_history(const char *title)
     snprintf(rw.station, sizeof rw.station, "%s", g_rp.now.name);
     time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
     strftime(rw.when, sizeof rw.when, "%H:%M", &tm);
-    if (g_nrhist && !strcmp(g_rhist[g_nrhist - 1].title, rw.title) && !strcmp(g_rhist[g_nrhist - 1].artist, rw.artist)) return;
-    if (g_nrhist >= 200) { memmove(g_rhist, g_rhist + 1, (size_t)(g_nrhist - 1) * sizeof *g_rhist); g_nrhist--; }
+    if (g_nrhist && !strcmp(g_rhist[g_nrhist - 1].title, rw.title) && !strcmp(g_rhist[g_nrhist - 1].artist, rw.artist) && !strcmp(g_rhist_st[g_nrhist - 1].uuid, g_rp.now.uuid)) return;
+    if (g_nrhist >= 200) {
+        memmove(g_rhist, g_rhist + 1, (size_t)(g_nrhist - 1) * sizeof *g_rhist);
+        memmove(g_rhist_st, g_rhist_st + 1, (size_t)(g_nrhist - 1) * sizeof *g_rhist_st);
+        g_nrhist--;
+        if (g_mw && g_mw->radio_sel >= 0) g_mw->radio_sel--;
+    }
     mm_radio_row *n = realloc(g_rhist, (size_t)(g_nrhist + 1) * sizeof *n);
     if (!n) return;
-    g_rhist = n; g_rhist[g_nrhist++] = rw;
+    g_rhist = n;
+    mm_rstation *s = realloc(g_rhist_st, (size_t)(g_nrhist + 1) * sizeof *s);
+    if (!s) return;
+    g_rhist_st = s;
+    g_rhist_st[g_nrhist] = g_rp.now;
+    g_rhist[g_nrhist++] = rw;
     if (g_mw) { g_mw->radio_rows = g_rhist; g_mw->nradio_rows = g_nrhist; }
 }
 static void radio_tick(mm_ws *ws)
@@ -4745,6 +4755,7 @@ static void apply(mm_mainwnd *m, mm_ws *ws, mm_req r, uint32_t serial)
     if (r.dialog && ws) dlg_open(ws, r.dialog);
     if (r.audio == MM_AUD_PLAY && r.first_play) arm_first_play();
     if (r.audio) { do_audio(m, ws, r.audio, r.audio_arg); r.redraw = 1; }
+    if (r.radio_play > 0 && r.radio_play <= g_nrhist && ws) { mm_rstation s = g_rhist_st[r.radio_play - 1]; radio_play(ws, &s); r.redraw = 1; }
     if (r.cols_changed) {
         char v[256]; size_t k = 0;
         for (int i = 0; i <= MM_NFIELDS && k < sizeof v; i++) k += (size_t)snprintf(v + k, sizeof v - k, "%s%d", i ? "," : "", m->colw[i]);
@@ -4952,7 +4963,7 @@ static void on_key(void *u, mm_ws *ws, int win, unsigned code, unsigned mods, in
     }
     if (g_mw && g_mw->pl_focus && !(mods & MM_MOD_CTRL)) {
         mm_req q = mm_mainwnd_pl_key(g_mw, code, mods);
-        if (q.redraw || q.audio) { apply(g_mw, ws, q, 0); return; }
+        if (q.redraw || q.audio || q.radio_play) { apply(g_mw, ws, q, 0); return; }
     }
     if (g_mw) {
         int ctl = (mods & MM_MOD_CTRL) && !(mods & MM_MOD_SHIFT) && !(mods & MM_MOD_ALT);
