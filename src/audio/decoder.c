@@ -247,12 +247,17 @@ const mm_dec_format *mm_decoder_format_of(const char *path)
         for (int i = 0; i < 4 && f->ext[i]; i++) if (!strcasecmp(ext, f->ext[i])) return f;
     return NULL;
 }
-mm_decoder *mm_decoder_open(const char *path)
+int mm_decoder_is_stream(const char *path)
+{
+    return path && (!strncmp(path, "http://", 7) || !strncmp(path, "https://", 8));
+}
+mm_decoder *mm_decoder_open(const char *path) { return mm_decoder_open_cancel(path, NULL); }
+mm_decoder *mm_decoder_open_cancel(const char *path, const volatile int *cancel)
 {
     const char *ext = strrchr(path, '.');
     mm_decoder *d = NULL;
     if (!strncmp(path, "cdda://", 7)) return mm_dec_cdda_open(path);
-    if (!strncmp(path, "http://", 7) || !strncmp(path, "https://", 8)) return mm_dec_ffmpeg_open(path);
+    if (mm_decoder_is_stream(path)) return mm_dec_ffmpeg_open_net(path, cancel);
     if (!d) d = mm_dec_wav_open(path);
     if (!d && ext && (!strcasecmp(ext, ".mp3") || !strcasecmp(ext, ".mp2") || !strcasecmp(ext, ".mpa") ||
                       !strcasecmp(ext, ".mp1")))

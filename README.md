@@ -57,7 +57,6 @@ Note: Many of the original services and websites are gone, so I've had to replac
 
 ## Yet to be implemented
 
-- Radio (MusicMatch Radio stations)
 - Music Guide pages
 - Send to Device for Rio and other non-iPod players
 

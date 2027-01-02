@@ -89,8 +89,8 @@ enum { MM_MOD_SHIFT = 1, MM_MOD_CTRL = 2, MM_MOD_ALT = 4 };
 unsigned mm_ws_modifiers(mm_ws *ws);
 void mm_ws_set_aux_timer(mm_ws *ws, int ms, void (*cb)(void *user, mm_ws *ws));
 void mm_ws_watch_fd(mm_ws *ws, int fd, void (*cb)(void *user, mm_ws *ws));
-#define MM_WS_SLOTS 25
-enum { MM_WS_SLOT_AUDIO = 0, MM_WS_SLOT_CD = 1, MM_WS_SLOT_REC = 2, MM_WS_SLOT_SCAN = 3, MM_WS_SLOT_LIB = 4, MM_WS_SLOT_IPC = 5, MM_WS_SLOT_PORTAL = 6, MM_WS_SLOT_CONV = 7, MM_WS_SLOT_ART = 8, MM_WS_SLOT_MARQUEE = 9, MM_WS_SLOT_LYRICS = 10, MM_WS_SLOT_PRINT = 11, MM_WS_SLOT_SPLASH = 12, MM_WS_SLOT_VIS = 13, MM_WS_SLOT_NETPAGE = 14, MM_WS_SLOT_MBINFO = 15, MM_WS_SLOT_BURN = 16, MM_WS_SLOT_PORTDEV = 17, MM_WS_SLOT_STAG = 18, MM_WS_SLOT_WALLPAPER = 19, MM_WS_SLOT_DSPSCAN = 20, MM_WS_SLOT_DSPUI = 21, MM_WS_SLOT_DDF = 22, MM_WS_SLOT_UPDATE = 23, MM_WS_SLOT_VIDEO = 24 };
+#define MM_WS_SLOTS 26
+enum { MM_WS_SLOT_AUDIO = 0, MM_WS_SLOT_CD = 1, MM_WS_SLOT_REC = 2, MM_WS_SLOT_SCAN = 3, MM_WS_SLOT_LIB = 4, MM_WS_SLOT_IPC = 5, MM_WS_SLOT_PORTAL = 6, MM_WS_SLOT_CONV = 7, MM_WS_SLOT_ART = 8, MM_WS_SLOT_MARQUEE = 9, MM_WS_SLOT_LYRICS = 10, MM_WS_SLOT_PRINT = 11, MM_WS_SLOT_SPLASH = 12, MM_WS_SLOT_VIS = 13, MM_WS_SLOT_NETPAGE = 14, MM_WS_SLOT_MBINFO = 15, MM_WS_SLOT_BURN = 16, MM_WS_SLOT_PORTDEV = 17, MM_WS_SLOT_STAG = 18, MM_WS_SLOT_WALLPAPER = 19, MM_WS_SLOT_DSPSCAN = 20, MM_WS_SLOT_DSPUI = 21, MM_WS_SLOT_DDF = 22, MM_WS_SLOT_UPDATE = 23, MM_WS_SLOT_VIDEO = 24, MM_WS_SLOT_RADIO = 25 };
 void mm_ws_slot_timer(mm_ws *ws, int slot, int ms, void (*cb)(void *user, mm_ws *ws));
 void mm_ws_slot_fd(mm_ws *ws, int slot, int fd, void (*cb)(void *user, mm_ws *ws));
 void mm_ws_slot_timer_us(mm_ws *ws, int slot, long long us, void (*cb)(void *user, mm_ws *ws));

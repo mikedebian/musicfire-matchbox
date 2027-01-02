@@ -3,8 +3,11 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswresample/swresample.h>
+#include <libavutil/opt.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 typedef struct {
     AVFormatContext *fmt;
     AVCodecContext *cc;
@@ -14,7 +17,74 @@ typedef struct {
     int si, eof;
     int16_t *buf; int bufn, bufpos, bufcap;
     int silent; long long pos;
+    int net;
+    volatile int intr;
+    const volatile int *cancel;
+    volatile long long deadline;
+    pthread_mutex_t meta_mu;
+    char icy_name[256], icy_title[512];
+    unsigned meta_gen;
+    long long meta_at;
 } ff_st;
+#define NET_OPEN_MS 20000
+#define NET_READ_MS 15000
+static long long now_ms(void)
+{
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+static int ff_intr(void *p)
+{
+    ff_st *s = p;
+    return s->intr || (s->cancel && *s->cancel) || (s->deadline && now_ms() > s->deadline);
+}
+static void icy_title(const char *pk, char *out, size_t n)
+{
+    out[0] = 0;
+    const char *s = strstr(pk, "StreamTitle='");
+    if (!s) return;
+    s += 13;
+    const char *e = strstr(s, "';");
+    if (!e) e = s + strlen(s);
+    while (e > s && (e[-1] == '\'' || e[-1] == ';')) e--;
+    size_t k = (size_t)(e - s) < n - 1 ? (size_t)(e - s) : n - 1;
+    memcpy(out, s, k); out[k] = 0;
+}
+static void poll_meta(ff_st *s)
+{
+    long long t = now_ms();
+    if (t - s->meta_at < 500 || !s->fmt || !s->fmt->pb) return;
+    s->meta_at = t;
+    uint8_t *pk = NULL;
+    char title[512] = "", name[256] = "";
+    if (av_opt_get(s->fmt->pb, "icy_metadata_packet", AV_OPT_SEARCH_CHILDREN, &pk) >= 0 && pk) { icy_title((const char *)pk, title, sizeof title); }
+    av_free(pk); pk = NULL;
+    if (!s->icy_name[0] && av_opt_get(s->fmt->pb, "icy_metadata_headers", AV_OPT_SEARCH_CHILDREN, &pk) >= 0 && pk) {
+        const char *h = strstr((const char *)pk, "icy-name:");
+        if (h) { h += 9; while (*h == ' ') h++; size_t k = strcspn(h, "\r\n"); if (k >= sizeof name) k = sizeof name - 1; memcpy(name, h, k); name[k] = 0; }
+    }
+    av_free(pk);
+    pthread_mutex_lock(&s->meta_mu);
+    if (name[0] && !s->icy_name[0]) snprintf(s->icy_name, sizeof s->icy_name, "%s", name);
+    if (title[0] && strcmp(title, s->icy_title)) { snprintf(s->icy_title, sizeof s->icy_title, "%s", title); s->meta_gen++; }
+    pthread_mutex_unlock(&s->meta_mu);
+}
+static unsigned ff_stream_meta(mm_decoder *d, char *name, size_t nn, char *title, size_t tn)
+{
+    ff_st *s = d->st;
+    if (!s) return 0;
+    pthread_mutex_lock(&s->meta_mu);
+    if (name && nn) snprintf(name, nn, "%s", s->icy_name);
+    if (title && tn) snprintf(title, tn, "%s", s->icy_title);
+    unsigned g = s->meta_gen;
+    pthread_mutex_unlock(&s->meta_mu);
+    return g;
+}
+static void ff_interrupt(mm_decoder *d, int on)
+{
+    ff_st *s = d->st;
+    if (s) s->intr = on;
+}
 static int ff_fill(mm_decoder *d)
 {
     ff_st *s = d->st;
@@ -34,6 +104,7 @@ static int ff_fill(mm_decoder *d)
         if (r == AVERROR_EOF) return 0;
         if (r != AVERROR(EAGAIN)) return -1;
         if (s->eof) return 0;
+        if (s->net) { s->deadline = now_ms() + NET_READ_MS; poll_meta(s); }
         r = av_read_frame(s->fmt, s->pkt);
         if (r < 0) { s->eof = 1; avcodec_send_packet(s->cc, NULL); continue; }
         if (s->pkt->stream_index == s->si) avcodec_send_packet(s->cc, s->pkt);
@@ -85,6 +156,7 @@ static void ff_close(mm_decoder *d)
     av_packet_free(&s->pkt);
     av_frame_free(&s->fr);
     free(s->buf);
+    pthread_mutex_destroy(&s->meta_mu);
     free(s);
 }
 static void meta(char *dst, size_t n, AVDictionary *m, const char *k1, const char *k2)
@@ -93,11 +165,17 @@ static void meta(char *dst, size_t n, AVDictionary *m, const char *k1, const cha
     if (!e && k2) e = av_dict_get(m, k2, NULL, 0);
     if (e && e->value && !dst[0]) { size_t l = strnlen(e->value, n - 1); memcpy(dst, e->value, l); dst[l] = 0; }
 }
-mm_decoder *mm_dec_ffmpeg_open(const char *path)
+static mm_decoder *ff_open(const char *path, int net, const volatile int *cancel)
 {
     av_log_set_level(AV_LOG_QUIET);
     ff_st *s = calloc(1, sizeof *s);
-    if (avformat_open_input(&s->fmt, path, NULL, NULL) < 0) { free(s); return NULL; }
+    if (net) {
+        s->net = 1; s->cancel = cancel; s->deadline = now_ms() + NET_OPEN_MS;
+        if (!(s->fmt = avformat_alloc_context())) { pthread_mutex_destroy(&s->meta_mu); free(s); return NULL; }
+        s->fmt->interrupt_callback.callback = ff_intr;
+        s->fmt->interrupt_callback.opaque = s;
+    }
+    if (avformat_open_input(&s->fmt, path, NULL, NULL) < 0) { pthread_mutex_destroy(&s->meta_mu); free(s); return NULL; }
     const AVCodec *codec = NULL;
     if (avformat_find_stream_info(s->fmt, NULL) < 0) goto fail;
     if ((s->si = av_find_best_stream(s->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0)) < 0 || !codec) {
@@ -138,9 +216,12 @@ mm_decoder *mm_dec_ffmpeg_open(const char *path)
     meta(d->artist, sizeof d->artist, m, "artist", NULL);
     meta(d->album, sizeof d->album, m, "album", NULL);
     d->read = ff_read; d->seek = ff_seek; d->close = ff_close;
+    if (s->net) { d->interrupt = ff_interrupt; d->stream_meta = ff_stream_meta; s->cancel = NULL; s->deadline = 0; s->meta_at = 0; poll_meta(s); }
     d->st = s;
     return d;
 fail:
     { mm_decoder tmp = { .st = s }; ff_close(&tmp); }
     return NULL;
 }
+mm_decoder *mm_dec_ffmpeg_open(const char *path) { return ff_open(path, 0, NULL); }
+mm_decoder *mm_dec_ffmpeg_open_net(const char *path, const volatile int *cancel) { return ff_open(path, 1, cancel); }

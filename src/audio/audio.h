@@ -1,9 +1,10 @@
 #ifndef MMJB_AUDIO_H
 #define MMJB_AUDIO_H
 #include <stdint.h>
+#include <stddef.h>
 typedef struct mm_audio mm_audio;
 typedef enum { MM_AUDIO_STOPPED, MM_AUDIO_PLAYING, MM_AUDIO_PAUSED } mm_audio_state;
-typedef enum { MM_AUDIO_EV_NONE, MM_AUDIO_EV_END, MM_AUDIO_EV_ERROR, MM_AUDIO_EV_EQLEVEL, MM_AUDIO_EV_DSP } mm_audio_event;
+typedef enum { MM_AUDIO_EV_NONE, MM_AUDIO_EV_END, MM_AUDIO_EV_ERROR, MM_AUDIO_EV_EQLEVEL, MM_AUDIO_EV_DSP, MM_AUDIO_EV_OPENED } mm_audio_event;
 typedef struct {
     char title[256], artist[256], album[256];
     int kbps, rate, channels;
@@ -13,6 +14,10 @@ mm_audio *mm_audio_new(const char *device);
 void mm_audio_set_device(mm_audio *a, const char *device);
 void mm_audio_free(mm_audio *a);
 int mm_audio_open(mm_audio *a, const char *path, mm_audio_info *info);
+unsigned mm_audio_open_async(mm_audio *a, const char *path);
+int mm_audio_open_result(mm_audio *a, unsigned gen, mm_audio_info *info);
+int mm_audio_opening(mm_audio *a);
+unsigned mm_audio_stream_meta(mm_audio *a, char *name, size_t nn, char *title, size_t tn);
 int mm_audio_play(mm_audio *a);
 void mm_audio_pause(mm_audio *a, int pause);
 void mm_audio_stop(mm_audio *a);

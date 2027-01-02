@@ -6,7 +6,8 @@
 #include "../app/tags.h"
 typedef enum { MM_MODE_FULL, MM_MODE_SMALL } mm_mode;
 enum { MM_PAGE_LIBRARY, MM_PAGE_RADIO, MM_PAGE_GUIDE, MM_PAGE_NOWPLAYING };
-enum { MM_CMD_NP_ONLINE = 0x7f01, MM_CMD_NP_BUYCD = 0x7f02, MM_CMD_SUPPORT_MB = 0x7f03, MM_CMD_SUPERTAG = 0x7f04 };
+enum { MM_CMD_NP_ONLINE = 0x7f01, MM_CMD_NP_BUYCD = 0x7f02, MM_CMD_SUPPORT_MB = 0x7f03, MM_CMD_SUPERTAG = 0x7f04,
+       MM_CMD_RADIO_BACK = 0x7f10, MM_CMD_RADIO_NEXT, MM_CMD_RADIO_STOP, MM_CMD_RADIO_REFRESH, MM_CMD_RADIO_HOME, MM_CMD_RADIO_BUYCD };
 typedef enum {
     MM_ACT_NONE, MM_ACT_CLOSE, MM_ACT_MINIMIZE, MM_ACT_SMALL, MM_ACT_FULL,
     MM_ACT_PAGE, MM_ACT_COLLAPSE, MM_ACT_SORT, MM_ACT_PL_COLLAPSE, MM_ACT_PL_EXPAND, MM_ACT_FOLDER_MENU, MM_ACT_MENU,
@@ -25,6 +26,7 @@ typedef struct {
     int kbps;
     unsigned char sel;
 } mm_track;
+typedef struct { char title[256], artist[256], station[160], when[8]; } mm_radio_row;
 enum { MM_SL_VOLUME, MM_SL_PROGRESS, MM_SL_SMALL_VOLUME, MM_SL_SMALL_PROGRESS, MM_SL_COUNT };
 typedef struct {
     int level;
@@ -135,6 +137,8 @@ typedef struct {
     int (*page_pointer)(void *user, int kind, int x, int y, int wheel);
     void *page_user;
     int np_online;
+    const mm_radio_row *radio_rows; int nradio_rows;
+    int radio_first;
     mm_rect page_rect; int page_win, page_ox, page_oy, page_drag;
     int vis_running;
     int grid_focus;

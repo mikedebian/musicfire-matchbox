@@ -32,6 +32,9 @@
 #include "app/tagedit.h"
 #include "app/lyrics.h"
 #include "app/lyrprov.h"
+#include "app/radiodir.h"
+#include "app/radiomgr.h"
+#include "ui/radiopage.h"
 #include "app/cupsapi.h"
 #include "app/cupsgate.h"
 #include "audio/chime.h"
@@ -265,13 +268,17 @@ static double vis_now(void);
 static int g_trackmark;
 static double g_tm_since;
 static void track_ended(mm_mainwnd *m, mm_ws *ws);
+static void radio_tick(mm_ws *ws);
+static int g_radio;
+static int g_radio_kbps;
 static void audio_tick(void *u, mm_ws *ws)
 {
     mm_mainwnd *m = u;
+    if (g_radio) radio_tick(ws);
     if (g_tm_since > 0 && vis_now() - g_tm_since >= 3.75) { g_tm_since = 0; track_ended(m, ws); return; }
     if (!g_audio || !m->playing) return;
     double pos = mm_audio_position(g_audio), dur = mm_audio_duration(g_audio);
-    int kbps = g_preview ? g_preview_kbps : m->cur_track >= 0 ? m->tracks[m->cur_track].kbps : 0;
+    int kbps = g_radio ? g_radio_kbps : g_preview ? g_preview_kbps : m->cur_track >= 0 ? m->tracks[m->cur_track].kbps : 0;
     mm_mainwnd_track_position(m, (int)(pos * 1000), (int)(dur * 1000), dur > 0 ? pos / dur : 0, kbps);
     mm_ws_redraw(ws);
 }
@@ -630,24 +637,38 @@ static void video_begin(mm_ws *ws, const char *path)
     g_vis_place = (mm_rect){ 0, 0, 0, 0 };
     mm_ws_slot_timer(ws, MM_WS_SLOT_VIDEO, 15, video_tick);
 }
-static void play_index(mm_mainwnd *m, mm_ws *ws, int idx)
+static int radio_opened(mm_ws *ws);
+static void radio_ended(mm_ws *ws, int error);
+static void radio_off(void);
+static unsigned g_open_gen;
+static int g_open_idx = -1, g_open_tries;
+static void play_started(mm_mainwnd *m, mm_ws *ws, int idx, const mm_audio_info *in)
+{
+    if (in->kbps > 0) m->tracks[idx].kbps = in->kbps;
+    dsp_track(ws, in->rate, in->channels);
+    audio_volume(m->volume);
+    mm_audio_play(g_audio);
+    mm_mainwnd_track_started(m, idx);
+    art_for(m->tracks[idx].path);
+    video_begin(ws, m->tracks[idx].path);
+    if (g_first_play && mm_opt_int(103, 1497) == 1 && strncmp(m->tracks[idx].path, "MMJB::", 6)) {
+        g_first_play = 0;
+        if (ws) media_open(ws, 1);
+    }
+    if (ws) mm_ws_set_aux_timer(ws, 500, audio_tick);
+}
+static void play_from(mm_mainwnd *m, mm_ws *ws, int idx, int tries)
 {
     g_preview = 0;
-    for (int tries = 0; tries < m->ntracks && idx >= 0; tries++) {
+    radio_off();
+    g_open_idx = -1;
+    for (; tries < m->ntracks && idx >= 0; tries++) {
         mm_audio_info in;
-        if (mm_audio_open(g_audio, m->tracks[idx].path, &in) == 0) {
-            if (in.kbps > 0) m->tracks[idx].kbps = in.kbps;
-            dsp_track(ws, in.rate, in.channels);
-            audio_volume(m->volume);
-            mm_audio_play(g_audio);
-            mm_mainwnd_track_started(m, idx);
-            art_for(m->tracks[idx].path);
-            video_begin(ws, m->tracks[idx].path);
-            if (g_first_play && mm_opt_int(103, 1497) == 1 && strncmp(m->tracks[idx].path, "MMJB::", 6)) {
-                g_first_play = 0;
-                if (ws) media_open(ws, 1);
-            }
-            if (ws) mm_ws_set_aux_timer(ws, 500, audio_tick);
+        if (mm_decoder_is_stream(m->tracks[idx].path)) {
+            unsigned g = mm_audio_open_async(g_audio, m->tracks[idx].path);
+            if (g) { g_open_gen = g; g_open_idx = idx; g_open_tries = tries; m->cur_track = idx; return; }
+        } else if (mm_audio_open(g_audio, m->tracks[idx].path, &in) == 0) {
+            play_started(m, ws, idx, &in);
             return;
         }
         fprintf(stderr, "mfmb: %s\n", mm_audio_error(g_audio));
@@ -655,6 +676,18 @@ static void play_index(mm_mainwnd *m, mm_ws *ws, int idx)
         idx = mm_mainwnd_next_index(m, 1);
     }
     mm_mainwnd_track_stopped(m);
+}
+static void play_index(mm_mainwnd *m, mm_ws *ws, int idx) { play_from(m, ws, idx, 0); }
+static void stream_opened(mm_mainwnd *m, mm_ws *ws)
+{
+    mm_audio_info in;
+    int r = mm_audio_open_result(g_audio, g_open_gen, &in), idx = g_open_idx;
+    if (r == -2 || idx < 0 || idx >= m->ntracks) return;
+    g_open_idx = -1;
+    if (r == 0) { play_started(m, ws, idx, &in); return; }
+    fprintf(stderr, "mfmb: %s\n", mm_audio_error(g_audio));
+    m->cur_track = idx;
+    play_from(m, ws, mm_mainwnd_next_index(m, 1), g_open_tries + 1);
 }
 static void track_ended(mm_mainwnd *m, mm_ws *ws)
 {
@@ -667,7 +700,9 @@ static void audio_event(void *u, mm_ws *ws)
     mm_mainwnd *m = u;
     mm_audio_event ev;
     while ((ev = mm_audio_take_event(g_audio)) != MM_AUDIO_EV_NONE) {
-        if (ev == MM_AUDIO_EV_END && g_preview) {
+        if ((ev == MM_AUDIO_EV_END || ev == MM_AUDIO_EV_ERROR) && g_radio) {
+            radio_ended(ws, ev == MM_AUDIO_EV_ERROR);
+        } else if (ev == MM_AUDIO_EV_END && g_preview) {
             g_preview = 0;
             mm_audio_stop(g_audio); mm_mainwnd_track_stopped(m); mm_ws_set_aux_timer(ws, 0, NULL);
         } else if (ev == MM_AUDIO_EV_END) {
@@ -678,6 +713,8 @@ static void audio_event(void *u, mm_ws *ws)
         } else if (ev == MM_AUDIO_EV_DSP) {
             char msg[700];
             if (mm_dsp_audio_event(msg, sizeof msg)) { dsp_msg(msg); dspui_sync(ws); }
+        } else if (ev == MM_AUDIO_EV_OPENED) {
+            if (!radio_opened(ws)) stream_opened(m, ws);
         } else if (ev == MM_AUDIO_EV_ERROR) {
             fprintf(stderr, "mfmb: playback error: %s\n", mm_audio_error(g_audio));
             mm_mainwnd_track_stopped(m);
@@ -695,6 +732,7 @@ static void do_audio(mm_mainwnd *m, mm_ws *ws, int cmd, int arg)
     case MM_AUD_PAUSE: mm_audio_pause(g_audio, 1); mm_mainwnd_track_paused(m, 1); break;
     case MM_AUD_RESUME: mm_audio_pause(g_audio, 0); mm_mainwnd_track_paused(m, 0); break;
     case MM_AUD_STOP:
+        radio_off();
         mm_audio_stop(g_audio); mm_mainwnd_track_stopped(m);
         if (ws) mm_ws_set_aux_timer(ws, 0, NULL);
         break;
@@ -810,6 +848,8 @@ static mm_jcdlg *g_jd;
 static mm_dlg *g_ext, *g_pext;
 static mm_visdirs *g_vdirs;
 static mm_dlg *g_vconf;
+static struct mm_radiomgr *g_rmgr;
+static mm_dlg *g_rsearch;
 static void lib_changed(mm_ws *ws);
 static void scan_browsed(void *u, const char *path, const char *err);
 static mm_dlg *modal_dlg(void) { return g_modal ? mm_modal_dialog(g_modal) : g_msg ? g_msg : g_ext; }
@@ -835,6 +875,8 @@ static void modal_close(mm_ws *ws)
         else if (g_jd && g_ext == mm_jcdlg_dialog(g_jd)) { mm_jcdlg_free(g_jd); g_jd = NULL; back_to_cdc = !g_child; }
         else if (g_vdirs && g_ext == mm_visdirs_dialog(g_vdirs)) { mm_visdirs_free(g_vdirs); g_vdirs = NULL; }
         else if (g_vconf && g_ext == g_vconf) { mm_dlg_free(g_vconf); g_vconf = NULL; }
+        else if (g_rmgr && g_ext == mm_radiomgr_dialog(g_rmgr)) { mm_radiomgr_free(g_rmgr); g_rmgr = NULL; }
+        else if (g_rsearch && g_ext == g_rsearch) { mm_dlg_free(g_rsearch); g_rsearch = NULL; }
         g_ext = NULL;
     }
     if (g_child) {
@@ -2470,6 +2512,7 @@ static void lib_preview(mm_ws *ws)
     mm_libtrack *lt = &g_lib->t[t];
     if (g_mw->playing) do_audio(g_mw, ws, MM_AUD_STOP, 0);
     mm_audio_info in;
+    radio_off();
     if (mm_audio_open(g_audio, lt->path, &in)) { fprintf(stderr, "mfmb: %s\n", mm_audio_error(g_audio)); return; }
     g_preview = 1;
     dsp_track(ws, in.rate, in.channels);
@@ -3475,12 +3518,329 @@ static int stg_modal_result(mm_ws *ws, int res)
     else if (f & MM_STG_REDRAW) mm_ws_redraw(ws);
     return 1;
 }
+static mm_radiodir *g_rd;
+static mm_radiopage g_rp;
+static int g_rp_init;
+static unsigned g_rd_list, g_rd_pop, g_rd_logo, g_rd_np_logo, g_radio_gen, g_radio_meta;
+static int g_rd_limit = 100;
+static mm_radio_row *g_rhist; static int g_nrhist;
+static char g_rsearch_last[160];
+static void url_add(char *u, size_t n, const char *s);
+static void radio_mine(void)
+{
+    free(g_rp.mine);
+    g_rp.mine = NULL; g_rp.nmine = mm_rstore_count();
+    if (g_rp.nmine) {
+        g_rp.mine = malloc((size_t)g_rp.nmine * sizeof *g_rp.mine);
+        if (g_rp.mine) for (int i = 0; i < g_rp.nmine; i++) g_rp.mine[i] = *mm_rstore_get(i);
+        else g_rp.nmine = 0;
+    }
+}
+static void radio_event(void *u, mm_ws *ws);
+static int radio_start(void)
+{
+    if (g_rp_init) return g_rd != NULL;
+    g_rp_init = 1;
+    char dir[700];
+    snprintf(dir, sizeof dir, "%s/HTML_HELP", g_data);
+    mm_radiopage_init(&g_rp, dir);
+    g_rp.low = mm_settings_get_int("Radio", "Bandwidth", 1) == 0;
+    radio_mine();
+    const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    if (x && *x) snprintf(dir, sizeof dir, "%s/mfmb/radio", x);
+    else snprintf(dir, sizeof dir, "%s/.cache/mfmb/radio", h ? h : ".");
+    g_rd = mm_radiodir_new(dir, MMJB_PRODUCT "/" MMJB_VERSION);
+    if (g_rd && g_ws) mm_ws_slot_fd(g_ws, MM_WS_SLOT_RADIO, mm_radiodir_fd(g_rd), radio_event);
+    return g_rd != NULL;
+}
+static int radio_kbps(void) { return g_rp.low ? 64 : 0; }
+static void radio_load(int more)
+{
+    if (!radio_start()) return;
+    mm_rview *v = &g_rp.v;
+    g_rp.status[0] = 0;
+    if (v->view == MM_RV_HOME) {
+        g_rp.loading = 1;
+        g_rd_pop = mm_radiodir_ask(g_rd, MM_RB_TOP, "", radio_kbps(), 0, 18);
+        return;
+    }
+    if (v->view == MM_RV_BROWSE) { g_rp.loading = 0; return; }
+    if (v->view == MM_RV_DETAIL) {
+        mm_radiopage_set_detail_logo(&g_rp, NULL);
+        if (g_rp.detail.favicon[0]) g_rd_logo = mm_radiodir_ask(g_rd, MM_RB_LOGO, g_rp.detail.favicon, 0, 0, 0);
+        return;
+    }
+    if (more) v->offset = g_rp.nst; else v->offset = 0;
+    g_rp.loading = 1;
+    g_rd_list = mm_radiodir_ask(g_rd, v->kind, v->arg, radio_kbps(), v->offset, v->view == MM_RV_FACETS ? 300 : g_rd_limit);
+}
+static void radio_open_view(int view, int kind, const char *arg, const char *title)
+{
+    mm_rview v; memset(&v, 0, sizeof v);
+    v.view = view; v.kind = kind;
+    snprintf(v.arg, sizeof v.arg, "%s", arg ? arg : "");
+    snprintf(v.title, sizeof v.title, "%s", title ? title : "");
+    if (g_rd) mm_radiodir_drop(g_rd);
+    mm_radiopage_go(&g_rp, &v);
+    if (view == MM_RV_LIST || view == MM_RV_FACETS) { free(g_rp.st); g_rp.st = NULL; g_rp.nst = 0; g_rp.more = 0; free(g_rp.fa); g_rp.fa = NULL; g_rp.nfa = 0; }
+    radio_load(0);
+}
+static void radio_event(void *u, mm_ws *ws)
+{
+    (void)u;
+    mm_rresult *r;
+    int redraw = 0;
+    while (g_rd && (r = mm_radiodir_take(g_rd))) {
+        if (r->id == g_rd_pop) { mm_radiopage_set_popular(&g_rp, r); redraw = 1; }
+        else if (r->id == g_rd_list) { mm_radiopage_set_list(&g_rp, r, g_rp.v.view == MM_RV_FACETS ? 0 : g_rd_limit); redraw = 1; }
+        else if (r->id == g_rd_logo && r->kind == MM_RB_LOGO) { if (!r->err) { mm_radiopage_set_detail_logo(&g_rp, r->path); redraw = 1; } }
+        else if (r->id == g_rd_np_logo && r->kind == MM_RB_LOGO && g_radio) {
+            mm_canvas img;
+            if (!r->err && mm_image_load(r->path, &img) == 0) { mm_media_set_art(&g_media, &img, g_rp.now.name); redraw = 1; }
+        }
+        mm_rresult_free(r);
+    }
+    if (redraw && ws) mm_ws_redraw(ws);
+}
+static void radio_split(const char *title, char *artist, size_t an, char *song, size_t sn)
+{
+    const char *d = strstr(title, " - ");
+    if (d) { snprintf(artist, an, "%.*s", (int)(d - title), title); snprintf(song, sn, "%s", d + 3); }
+    else { artist[0] = 0; snprintf(song, sn, "%s", title); }
+}
+static void radio_history(const char *title)
+{
+    if (!title[0]) return;
+    mm_radio_row rw; memset(&rw, 0, sizeof rw);
+    radio_split(title, rw.artist, sizeof rw.artist, rw.title, sizeof rw.title);
+    snprintf(rw.station, sizeof rw.station, "%s", g_rp.now.name);
+    time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm);
+    strftime(rw.when, sizeof rw.when, "%H:%M", &tm);
+    if (g_nrhist && !strcmp(g_rhist[g_nrhist - 1].title, rw.title) && !strcmp(g_rhist[g_nrhist - 1].artist, rw.artist)) return;
+    if (g_nrhist >= 200) { memmove(g_rhist, g_rhist + 1, (size_t)(g_nrhist - 1) * sizeof *g_rhist); g_nrhist--; }
+    mm_radio_row *n = realloc(g_rhist, (size_t)(g_nrhist + 1) * sizeof *n);
+    if (!n) return;
+    g_rhist = n; g_rhist[g_nrhist++] = rw;
+    if (g_mw) { g_mw->radio_rows = g_rhist; g_mw->nradio_rows = g_nrhist; }
+}
+static void radio_tick(mm_ws *ws)
+{
+    char name[256], title[sizeof g_rp.track];
+    unsigned g = mm_audio_stream_meta(g_audio, name, sizeof name, title, sizeof title);
+    if (!g || g == g_radio_meta) return;
+    g_radio_meta = g;
+    snprintf(g_rp.track, sizeof g_rp.track, "%s", title);
+    radio_history(title);
+    char artist[256], song[256];
+    radio_split(title, artist, sizeof artist, song, sizeof song);
+    if (g_mw) mm_mainwnd_preview_started(g_mw, song, artist[0] ? artist : g_rp.now.name, g_radio_kbps);
+    mm_ws_redraw(ws);
+}
+static void radio_off(void)
+{
+    if (!g_radio) return;
+    g_radio = 0; g_radio_gen = 0;
+    g_rp.playing = g_rp.connecting = 0;
+}
+static void radio_play(mm_ws *ws, const mm_rstation *s)
+{
+    if (!g_audio || !g_mw || !s->url[0]) return;
+    if (g_mw->playing || g_preview || g_radio) do_audio(g_mw, ws, MM_AUD_STOP, 0);
+    g_preview = 0;
+    g_rp.now = *s;
+    g_rp.track[0] = 0;
+    g_rp.failed = 0;
+    g_radio_meta = 0;
+    g_radio_kbps = s->bitrate;
+    unsigned g = mm_audio_open_async(g_audio, s->url);
+    if (!g) { g_rp.failed = 1; mm_ws_redraw(ws); return; }
+    g_radio = 1; g_radio_gen = g;
+    g_rp.connecting = 1; g_rp.playing = 0;
+    mm_settings_set_str("Radio", "LastStation", s->uuid);
+    if (g_rd && !mm_rstore_is_own(s)) mm_radiodir_ask(g_rd, MM_RB_CLICK, s->uuid, 0, 0, 0);
+    mm_mainwnd_preview_started(g_mw, s->name, "", s->bitrate);
+    g_mw->playing = 0;
+    mm_ws_redraw(ws);
+}
+static int radio_opened(mm_ws *ws)
+{
+    if (!g_radio || !g_radio_gen) return 0;
+    mm_audio_info in;
+    int r = mm_audio_open_result(g_audio, g_radio_gen, &in);
+    if (r == -2) return 1;
+    g_rp.connecting = 0;
+    if (r) {
+        g_radio = 0; g_rp.failed = 1;
+        fprintf(stderr, "mfmb: %s\n", mm_audio_error(g_audio));
+        if (g_mw) mm_mainwnd_track_stopped(g_mw);
+        mm_ws_redraw(ws);
+        return 1;
+    }
+    if (in.kbps > 0) g_radio_kbps = in.kbps;
+    dsp_track(ws, in.rate, in.channels);
+    audio_volume(g_mw->volume);
+    mm_audio_play(g_audio);
+    g_rp.playing = 1;
+    mm_mainwnd_preview_started(g_mw, g_rp.now.name, "", g_radio_kbps);
+    mm_media_set_art(&g_media, NULL, g_rp.now.name);
+    if (g_rd && g_rp.now.favicon[0]) g_rd_np_logo = mm_radiodir_ask(g_rd, MM_RB_LOGO, g_rp.now.favicon, 0, 0, 0);
+    mm_ws_set_aux_timer(ws, 500, audio_tick);
+    mm_ws_redraw(ws);
+    return 1;
+}
+static void radio_ended(mm_ws *ws, int error)
+{
+    radio_off();
+    g_rp.failed = error;
+    if (error) fprintf(stderr, "mfmb: the station stopped: %s\n", mm_audio_error(g_audio));
+    mm_audio_stop(g_audio);
+    if (g_mw) mm_mainwnd_track_stopped(g_mw);
+    mm_ws_set_aux_timer(ws, 0, NULL);
+    mm_ws_redraw(ws);
+}
+static void radio_send(mm_ws *ws, const mm_rstation *s)
+{
+    FILE *f = popen("xdg-mime query default x-scheme-handler/mailto 2>/dev/null", "r");
+    char h[256] = "";
+    if (f) { if (!fgets(h, sizeof h, f)) h[0] = 0; pclose(f); }
+    if (!h[0] || h[0] == '\n') {
+        child_msg(ws, "Send To Friend", "No e-mail program is set up to send mail.\nChoose a default e-mail application in your desktop's settings, then try again.");
+        return;
+    }
+    char subj[300], body[2600], u[8000] = "mailto:?subject=";
+    snprintf(subj, sizeof subj, "A radio station for you: %s", s->name);
+    snprintf(body, sizeof body, "I thought you would like this radio station:\n\n%s\n\nListen: %s\n%s%s%s\nFound with MusicFire Matchbox in the Radio Browser directory.\n",
+             s->name, s->url, s->homepage[0] ? "Homepage: " : "", s->homepage, s->homepage[0] ? "\n" : "");
+    url_add(u, sizeof u, subj);
+    snprintf(u + strlen(u), sizeof u - strlen(u), "&body=");
+    url_add(u, sizeof u, body);
+    open_url(u);
+}
+static void radio_mgr_open(mm_ws *ws, int sel, int new_one)
+{
+    if (g_modal || g_msg || g_ext) return;
+    g_rmgr = mm_radiomgr_new(sel, new_one);
+    if (!g_rmgr) return;
+    g_ext = mm_radiomgr_dialog(g_rmgr);
+    modal_show(ws);
+}
+static void radio_search_open(mm_ws *ws)
+{
+    if (g_modal || g_msg || g_ext) return;
+    g_rsearch = mm_radiosearch_new(g_rsearch_last);
+    if (!g_rsearch) return;
+    g_ext = g_rsearch;
+    modal_show(ws);
+}
+static int radio_modal_result(mm_ws *ws, int res)
+{
+    if (g_rmgr && g_ext == mm_radiomgr_dialog(g_rmgr) && !g_child) {
+        int r = mm_radiomgr_event(g_rmgr, res);
+        if (r & MM_RM_CHANGED) radio_mine();
+        if (r & MM_RM_PLAY) { int i = mm_radiomgr_play_index(g_rmgr); const mm_rstation *s = mm_rstore_get(i); if (s) { mm_rstation c = *s; radio_play(ws, &c); } }
+        if (r & MM_RM_CLOSE) { modal_close(ws); radio_mine(); }
+        mm_ws_redraw(ws);
+        return 1;
+    }
+    if (g_rsearch && g_ext == g_rsearch && !g_child) {
+        if (!(res & (MM_DLGR_OK | MM_DLGR_CANCEL))) return 0;
+        char q[160] = "";
+        if (res & MM_DLGR_OK) { const char *s = mm_dlg_text(g_rsearch, 0, 9431); snprintf(q, sizeof q, "%s", s ? s : ""); }
+        modal_close(ws);
+        if (q[0]) {
+            snprintf(g_rsearch_last, sizeof g_rsearch_last, "%s", q);
+            char title[220]; snprintf(title, sizeof title, "Search: %s", q);
+            radio_open_view(MM_RV_LIST, MM_RB_SEARCH, q, title);
+        }
+        mm_ws_redraw(ws);
+        return 1;
+    }
+    return 0;
+}
+static void radio_draw(mm_canvas *c, mm_rect r)
+{
+    if (!radio_start()) { mm_fill(c, r, mm_rgb(251, 251, 251)); return; }
+    static int asked;
+    if (!asked) { asked = 1; radio_load(0); }
+    mm_radiopage_render(&g_rp, g_theme, c, r);
+}
+static int radio_pointer(int kind, int x, int y, int wheel)
+{
+    if (!g_rp_init) return 0;
+    int a = mm_radiopage_pointer(&g_rp, kind, x, y, wheel);
+    mm_ws *ws = g_ws;
+    switch (a) {
+    case MM_RP_NONE: return 0;
+    case MM_RP_REDRAW: return 1;
+    case MM_RP_PLAY: radio_play(ws, &g_rp.act_st); return 1;
+    case MM_RP_PLAY_CURRENT:
+        if (g_radio) do_audio(g_mw, ws, MM_AUD_STOP, 0);
+        else if (g_rp.now.uuid[0]) { mm_rstation s = g_rp.now; radio_play(ws, &s); }
+        else if (g_rp.npop) radio_play(ws, &g_rp.pop[0]);
+        return 1;
+    case MM_RP_SEND: radio_send(ws, &g_rp.act_st); return 1;
+    case MM_RP_SAVE: {
+        int r = mm_rstore_add(&g_rp.act_st);
+        radio_mine();
+        if (r < 0) child_msg(ws, "Save Station", "The station could not be saved.");
+        else if (r == 0) child_msg(ws, "Save Station", "This station is in your Custom Stations already.");
+        return 1;
+    }
+    case MM_RP_EDIT: radio_mgr_open(ws, -1, 0); return 1;
+    case MM_RP_EDIT_ONE: radio_mgr_open(ws, g_rp.act_index, 0); return 1;
+    case MM_RP_CREATE: radio_mgr_open(ws, -1, 1); return 1;
+    case MM_RP_SEARCH: radio_search_open(ws); return 1;
+    case MM_RP_OPEN:
+        if (g_rp.act_view == MM_RV_DETAIL) {
+            g_rp.detail = g_rp.act_st;
+            radio_open_view(MM_RV_DETAIL, -1, g_rp.act_st.uuid, g_rp.act_st.name);
+        } else radio_open_view(g_rp.act_view, g_rp.act_kind, g_rp.act_arg, g_rp.act_title);
+        return 1;
+    case MM_RP_MORE: radio_load(1); return 1;
+    case MM_RP_BANDWIDTH:
+        mm_settings_set_int("Radio", "Bandwidth", g_rp.low ? 0 : 1);
+        if (g_rp.v.view == MM_RV_HOME || g_rp.v.view == MM_RV_LIST) radio_load(0);
+        return 1;
+    case MM_RP_HOMEPAGE: open_url(g_rp.act_st.homepage); return 1;
+    case MM_RP_NO_STATION: child_msg(ws, "MusicFire Matchbox", "Play a station, or open a station's Details, first."); return 1;
+    }
+    return 1;
+}
+static void radio_cmd(mm_ws *ws, int cmd)
+{
+    if (!radio_start()) return;
+    switch (cmd) {
+    case MM_CMD_RADIO_BACK: if (mm_radiopage_back(&g_rp)) radio_load(0); break;
+    case MM_CMD_RADIO_NEXT: if (mm_radiopage_next(&g_rp)) radio_load(0); break;
+    case MM_CMD_RADIO_STOP: mm_radiodir_drop(g_rd); g_rd_list = g_rd_pop = 0; g_rp.loading = 0; break;
+    case MM_CMD_RADIO_REFRESH: radio_load(0); break;
+    case MM_CMD_RADIO_HOME: {
+        mm_rview v; memset(&v, 0, sizeof v);
+        v.view = MM_RV_HOME; snprintf(v.title, sizeof v.title, "Popular Stations");
+        mm_radiopage_go(&g_rp, &v);
+        radio_load(0);
+        break;
+    }
+    case MM_CMD_RADIO_BUYCD: {
+        char artist[256] = "", song[256] = "", u[1400] = "https://www.discogs.com/search?q=";
+        if (!g_radio || !g_rp.track[0]) { open_url("https://www.discogs.com/"); break; }
+        radio_split(g_rp.track, artist, sizeof artist, song, sizeof song);
+        char q[520]; snprintf(q, sizeof q, "%s%s%s", artist, artist[0] ? " " : "", song);
+        url_add(u, sizeof u, q);
+        snprintf(u + strlen(u), sizeof u - strlen(u), "&type=release");
+        open_url(u);
+        break;
+    }
+    }
+    mm_ws_redraw(ws);
+}
 static int lib_modal_result(mm_ws *ws, int res)
 {
     mm_dlg *d = modal_dlg();
     int pg = 0, id = 0;
     if (res & (MM_DLGR_COMMAND | MM_DLGR_CHANGED)) mm_dlg_last_command(d, &pg, &id);
     if (vis_modal_result(ws, res)) return 1;
+    if (radio_modal_result(ws, res)) return 1;
     if (cd_modal_result(ws, res)) return 1;
     if (dd_modal_result(ws, res)) return 1;
     if (adj_modal_result(ws, res)) return 1;
@@ -3857,6 +4217,13 @@ static int np_meta(mm_fileinfo *fi, const char **path, const char **title, const
 {
     *path = NULL; *title = *artist = *album = "";
     const char *lt = "", *la = "";
+    if (g_radio && g_rp.now.uuid[0]) {
+        static char ra[256], rt[256];
+        radio_split(g_rp.track, ra, sizeof ra, rt, sizeof rt);
+        memset(fi, 0, sizeof *fi);
+        *path = g_rp.now.url; *title = rt; *artist = ra; *album = g_rp.now.name;
+        return 1;
+    }
     if (g_preview && g_preview_path[0]) *path = g_preview_path;
     else if (g_mw && g_mw->cur_track >= 0 && g_mw->cur_track < g_mw->ntracks) {
         mm_track *t = &g_mw->tracks[g_mw->cur_track];
@@ -4101,6 +4468,19 @@ static void np_load(void)
     snprintf(g_np_key, sizeof g_np_key, "%s", key);
     if (g_mw && g_mw->np_online) { if (g_mb.keep) { g_mb.keep = 0; mb_show(); } else mb_track(have, path, artist, title); }
     else if (!have) mm_welcome_open_fill(&g_np, "nosong.html", NULL, NULL, 0);
+    else if (g_radio && g_rp.now.uuid[0]) {
+        char notes[2400], fmt[64] = "";
+        const mm_rstation *s = &g_rp.now;
+        if (s->codec[0] || s->bitrate > 0) snprintf(fmt, sizeof fmt, "%s%s%.0d%s", s->codec, s->codec[0] && s->bitrate ? ", " : "", s->bitrate, s->bitrate ? " kbps" : "");
+        snprintf(notes, sizeof notes, "Station: %s\n%s%s%s%s%s%s%s%s%s",
+                 s->name, s->country[0] ? "Country: " : "", s->country, s->country[0] ? "\n" : "",
+                 s->language[0] ? "Language: " : "", s->language, s->language[0] ? "\n" : "",
+                 fmt[0] ? "Format: " : "", fmt, s->homepage[0] ? "\n" : "");
+        if (s->homepage[0]) snprintf(notes + strlen(notes), sizeof notes - strlen(notes), "Homepage: %s", s->homepage);
+        const char *k[] = { "ARTIST", "TRACKTITLE", "ALBUM", "GENRE", "LYRICS", "BIOS", "NOTES" };
+        const char *v[] = { artist, title[0] ? title : s->name, album, s->tags, "", "", notes };
+        mm_welcome_open_fill(&g_np, "template.html", k, v, 7);
+    }
     else if (strstr(path, "://") && strncmp(path, "cdda://", 7)) mm_welcome_open_fill(&g_np, "nodata.html", NULL, NULL, 0);
     else {
         mm_tagx x;
@@ -4128,6 +4508,7 @@ static void np_arm(void)
 static void np_draw(void *u, mm_canvas *c, mm_rect r)
 {
     (void)u;
+    if (g_mw && g_mw->page == MM_PAGE_RADIO) { radio_draw(c, r); return; }
     np_load();
     mm_welcome_render(&g_np, c, r);
     np_arm();
@@ -4143,6 +4524,7 @@ static void np_tick(void *u, mm_ws *ws)
 static int np_pointer(void *u, int kind, int x, int y, int wheel)
 {
     (void)u;
+    if (g_mw && g_mw->page == MM_PAGE_RADIO) return radio_pointer(kind, x, y, wheel);
     int hand = 0, inside = 0;
     int r = mm_welcome_pointer(&g_np, kind, x, y, wheel, &hand, &inside);
     if (g_np.pending[0]) {
@@ -4260,6 +4642,8 @@ static void app_command(mm_ws *ws, int cmd)
     case 32914: eq_show(ws); return;
     case 39902: track_info(); return;
     case MM_CMD_NP_ONLINE: np_online(ws); return;
+    case MM_CMD_RADIO_BACK: case MM_CMD_RADIO_NEXT: case MM_CMD_RADIO_STOP:
+    case MM_CMD_RADIO_REFRESH: case MM_CMD_RADIO_HOME: case MM_CMD_RADIO_BUYCD: radio_cmd(ws, cmd); return;
     case MM_CMD_NP_BUYCD: np_buycd(); return;
     case 32910: np_buycd(); return;
     case 32868: pl_reorder(ws); return;

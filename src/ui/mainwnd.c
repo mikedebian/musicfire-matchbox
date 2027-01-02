@@ -437,6 +437,27 @@ static void render_player(mm_mainwnd *m, mm_canvas *c)
             draw_tab(m, c, "PL_Tabs", tabs[i], win, pl0, m->exp_visible && m->exp_anim >= 0 && m->page == i,
                 MM_ACT_PAGE, i);
 }
+static void radio_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list, mm_font *f, uint32_t fg)
+{
+    int rh = m->ls_pl.rowh, rows = rh > 0 ? list.h / rh : 0, n = m->nradio_rows;
+    m->pl_list = (mm_rect){ list.x + g_ox, list.y + g_oy, list.w, list.h }; m->pl_win = g_win; m->pl_vis = rows; m->pl_sb = 0;
+    if (!n) {
+        mm_liststyle_text(c, f, "Stations played on the Radio tab list their songs here.", (mm_rect){ list.x + 18, list.y, list.w - 18, rh },
+                          MM_ALIGN_LEFT, fg, m->ls_pl.on ? &m->ls_pl : NULL);
+        return;
+    }
+    int first = n - rows; if (first < 0) first = 0;
+    m->radio_first = first;
+    for (int i = first, k = 0; i < n && k < rows; i++, k++) {
+        const mm_radio_row *rw = &m->radio_rows[i];
+        mm_rect r = { list.x, list.y + k * rh, list.w, rh };
+        if (m->ls_pl.on) mm_liststyle_row(c, r, &m->ls_pl, i, 0);
+        char txt[900];
+        if (rw->artist[0]) snprintf(txt, sizeof txt, "%d  \"%s\" by %s  (%s, %s)", i + 1, rw->title, rw->artist, rw->station, rw->when);
+        else snprintf(txt, sizeof txt, "%d  \"%s\"  (%s, %s)", i + 1, rw->title, rw->station, rw->when);
+        mm_liststyle_text(c, f, txt, (mm_rect){ r.x + 18, r.y, r.w - 18, rh }, MM_ALIGN_LEFT, fg, m->ls_pl.on ? &m->ls_pl : NULL);
+    }
+}
 static void playlist_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list)
 {
     mm_theme *t = m->theme;
@@ -448,6 +469,7 @@ static void playlist_rows(mm_mainwnd *m, mm_canvas *c, mm_rect list)
     int rh = m->ls_pl.rowh, rows = list.h / rh;
     if (m->ls_pl.has_text) fg = m->ls_pl.text;
     if (m->ls_pl.has_seltext) hfg = m->ls_pl.seltext;
+    if (m->pl_tab == MM_PL_RADIO) { radio_rows(m, c, list, f, fg); return; }
     int shown_active = m->pl_tab == m->play_list;
     const mm_track *tl = shown_active ? m->tracks : m->alt.t;
     int n = shown_active ? m->ntracks : m->alt.n;
@@ -808,16 +830,22 @@ static void render_expansion(mm_mainwnd *m, mm_canvas *c)
         m->draw_page(m->page_user, c, page);
         button(m, c, "TI_OnlineButton", win, pl0, m->np_online, MM_ACT_APP_CMD, MM_CMD_NP_ONLINE);
         button(m, c, "TI_BuyCDButton", win, pl0, 0, MM_ACT_APP_CMD, MM_CMD_NP_BUYCD);
+    } else if (m->page == MM_PAGE_RADIO && m->draw_page) {
+        m->page_rect = (mm_rect){ page.x + g_ox, page.y + g_oy, page.w, page.h };
+        m->page_win = g_win; m->page_ox = g_ox; m->page_oy = g_oy;
+        add_el(m, page, "#page", MM_EL_PAGE, MM_ACT_NONE, 0);
+        m->draw_page(m->page_user, c, page);
+        static const char *br[] = { "BR_BackButton", "BR_NextButton", "BR_StopButton", "BR_RefreshButton", "BR_HomeButton", "BR_BuyCDButton" };
+        static const int brc[] = { MM_CMD_RADIO_BACK, MM_CMD_RADIO_NEXT, MM_CMD_RADIO_STOP, MM_CMD_RADIO_REFRESH, MM_CMD_RADIO_HOME, MM_CMD_RADIO_BUYCD };
+        for (int i = 0; i < 6; i++) button(m, c, br[i], win, pl0, 0, MM_ACT_APP_CMD, brc[i]);
     } else {
         if (m->ls_db.on) mm_liststyle_back(c, page, &m->ls_db);
         else mm_fill(c, page, mm_theme_color(t, "MMJB_WideDefaults", "TextBackColor", mm_rgb(251, 251, 251)));
-        static const char *radio[] = { "RADIO_BackButton", "RADIO_NextButton", "RADIO_EmailButton",
-                                        "RADIO_BuyCDButton", NULL };
         static const char *guide[] = { "BR_BackButton", "BR_NextButton", "BR_StopButton",
                                        "BR_RefreshButton", "BR_HomeButton", "BR_SearchButton",
                                        "BR_BuyCDButton", NULL };
         static const char *np[] = { "TI_OnlineButton", "TI_BuyCDButton", NULL };
-        const char **set = m->page == MM_PAGE_RADIO ? radio : m->page == MM_PAGE_GUIDE ? guide : np;
+        const char **set = m->page == MM_PAGE_GUIDE ? guide : np;
         for (int i = 0; set[i]; i++) button(m, c, set[i], win, pl0, 0, MM_ACT_NONE, 0);
     }
     const mm_canvas *grip = mm_theme_bitmap(t, "exphandle.bmp");
@@ -1630,6 +1658,7 @@ static int pl_scrollbar(mm_mainwnd *m, int kind, int x, int y)
 }
 static void pl_press(mm_mainwnd *m, int y, int rclick, mm_req *r)
 {
+    if (m->pl_tab == MM_PL_RADIO) return;
     int *n, *cur, *first;
     mm_track *t = pl_shown(m, &n, &cur, &first);
     int i = *first + (y - m->pl_list.y) / m->ls_pl.rowh;

@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <math.h>
 enum { CMD_NONE, CMD_PLAY, CMD_STOP, CMD_QUIT };
+struct opener { mm_audio *a; char *path; unsigned gen; volatile int cancel; };
 struct mm_audio {
     pthread_t th;
     pthread_mutex_t mu;
@@ -59,6 +60,11 @@ struct mm_audio {
     float *dsp_vals; int ndsp_vals, dsp_watch;
     int dsp_want_rate, dsp_want_ch;
     int dsp_bad;
+    unsigned open_gen;
+    struct opener *opener;
+    int openers;
+    pthread_cond_t openers_cv;
+    int open_ok; unsigned open_done_gen; mm_audio_info open_info;
     long long delay_frames;
     double delay_at;
 };
@@ -349,6 +355,7 @@ mm_audio *mm_audio_new(const char *device)
     pthread_mutex_init(&a->mu, NULL);
     pthread_cond_init(&a->cv, NULL);
     pthread_cond_init(&a->idle, NULL);
+    pthread_cond_init(&a->openers_cv, NULL);
     a->volume = 1.0;
     a->seek_to = -1;
     a->eq_level = -1;
@@ -363,6 +370,9 @@ void mm_audio_free(mm_audio *a)
     if (!a) return;
     pthread_mutex_lock(&a->mu);
     a->cmd = CMD_QUIT;
+    a->open_gen++;
+    if (a->opener) { a->opener->cancel = 1; a->opener = NULL; }
+    while (a->openers) pthread_cond_wait(&a->openers_cv, &a->mu);
     pthread_cond_signal(&a->cv);
     pthread_mutex_unlock(&a->mu);
     pthread_join(a->th, NULL);
@@ -374,6 +384,7 @@ void mm_audio_free(mm_audio *a)
     pthread_mutex_destroy(&a->mu);
     pthread_cond_destroy(&a->cv);
     pthread_cond_destroy(&a->idle);
+    pthread_cond_destroy(&a->openers_cv);
     free(a->vis_ring);
     free(a);
 }
@@ -387,20 +398,22 @@ static void fill_info(mm_decoder *d, mm_audio_info *info)
     info->kbps = d->kbps; info->rate = d->rate; info->channels = d->channels;
     info->duration = d->total_frames > 0 ? (double)d->total_frames / d->rate : 0;
 }
-int mm_audio_open(mm_audio *a, const char *path, mm_audio_info *info)
+static void wait_idle(mm_audio *a)
 {
-    mm_decoder *d = mm_decoder_open(path);
-    if (!d) {
-        pthread_mutex_lock(&a->mu);
-        snprintf(a->err, sizeof a->err, "unsupported or unreadable file: %s", path);
-        pthread_mutex_unlock(&a->mu);
-        return -1;
-    }
-    fill_info(d, info);
-    pthread_mutex_lock(&a->mu);
+    if (a->busy && a->dec && a->dec->interrupt) a->dec->interrupt(a->dec, 1);
+    while (a->busy) pthread_cond_wait(&a->idle, &a->mu);
+    if (a->dec && a->dec->interrupt) a->dec->interrupt(a->dec, 0);
+}
+static void drop_opener(mm_audio *a)
+{
+    a->open_gen++;
+    if (a->opener) { a->opener->cancel = 1; a->opener = NULL; }
+}
+static mm_decoder *install(mm_audio *a, mm_decoder *d, const char *path)
+{
     a->state = MM_AUDIO_STOPPED;
     pthread_cond_signal(&a->cv);
-    while (a->busy) pthread_cond_wait(&a->idle, &a->mu);
+    wait_idle(a);
     mm_decoder *old = a->dec;
     a->dec = d;
     a->state = MM_AUDIO_STOPPED;
@@ -410,9 +423,104 @@ int mm_audio_open(mm_audio *a, const char *path, mm_audio_info *info)
     a->need_drop = 1;
     a->eq_src = strncmp(path, "cdda://", 7) != 0;
     pthread_cond_signal(&a->cv);
+    return old;
+}
+int mm_audio_open(mm_audio *a, const char *path, mm_audio_info *info)
+{
+    pthread_mutex_lock(&a->mu);
+    drop_opener(a);
+    pthread_mutex_unlock(&a->mu);
+    mm_decoder *d = mm_decoder_open(path);
+    if (!d) {
+        pthread_mutex_lock(&a->mu);
+        snprintf(a->err, sizeof a->err, "unsupported or unreadable file: %s", path);
+        pthread_mutex_unlock(&a->mu);
+        return -1;
+    }
+    fill_info(d, info);
+    pthread_mutex_lock(&a->mu);
+    mm_decoder *old = install(a, d, path);
     pthread_mutex_unlock(&a->mu);
     mm_decoder_close(old);
     return 0;
+}
+static void *open_main(void *p)
+{
+    struct opener *o = p;
+    mm_audio *a = o->a;
+    mm_decoder *d = mm_decoder_open_cancel(o->path, &o->cancel);
+    mm_decoder *old = NULL;
+    pthread_mutex_lock(&a->mu);
+    if (!o->cancel && o->gen == a->open_gen) {
+        a->opener = NULL;
+        a->open_done_gen = o->gen;
+        if (d) {
+            fill_info(d, &a->open_info);
+            old = install(a, d, o->path);
+            d = NULL;
+            a->open_ok = 0;
+        } else {
+            a->open_ok = -1;
+            snprintf(a->err, sizeof a->err, "the stream could not be opened: %s", o->path);
+        }
+        post_event(a, MM_AUDIO_EV_OPENED);
+    }
+    a->openers--;
+    pthread_cond_signal(&a->openers_cv);
+    pthread_mutex_unlock(&a->mu);
+    mm_decoder_close(old);
+    mm_decoder_close(d);
+    free(o->path); free(o);
+    return NULL;
+}
+unsigned mm_audio_open_async(mm_audio *a, const char *path)
+{
+    struct opener *o = calloc(1, sizeof *o);
+    if (!o || !(o->path = strdup(path))) { free(o); return 0; }
+    o->a = a;
+    pthread_mutex_lock(&a->mu);
+    drop_opener(a);
+    o->gen = a->open_gen;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_t th;
+    int bad = pthread_create(&th, &at, open_main, o);
+    pthread_attr_destroy(&at);
+    if (bad) {
+        pthread_mutex_unlock(&a->mu);
+        free(o->path); free(o);
+        return 0;
+    }
+    a->opener = o;
+    a->openers++;
+    unsigned g = o->gen;
+    pthread_mutex_unlock(&a->mu);
+    return g;
+}
+int mm_audio_open_result(mm_audio *a, unsigned gen, mm_audio_info *info)
+{
+    pthread_mutex_lock(&a->mu);
+    int r = gen && gen == a->open_done_gen && gen == a->open_gen ? a->open_ok : -2;
+    if (r == 0 && info) *info = a->open_info;
+    pthread_mutex_unlock(&a->mu);
+    return r;
+}
+unsigned mm_audio_stream_meta(mm_audio *a, char *name, size_t nn, char *title, size_t tn)
+{
+    if (name && nn) name[0] = 0;
+    if (title && tn) title[0] = 0;
+    pthread_mutex_lock(&a->mu);
+    unsigned g = a->dec && a->dec->stream_meta ? a->dec->stream_meta(a->dec, name, nn, title, tn) : 0;
+    pthread_mutex_unlock(&a->mu);
+    return g;
+}
+int mm_audio_opening(mm_audio *a)
+{
+    pthread_mutex_lock(&a->mu);
+    int r = a->opener != NULL;
+    pthread_mutex_unlock(&a->mu);
+    return r;
 }
 int mm_audio_play(mm_audio *a)
 {
@@ -452,9 +560,10 @@ void mm_audio_pause(mm_audio *a, int pause)
 void mm_audio_stop(mm_audio *a)
 {
     pthread_mutex_lock(&a->mu);
+    drop_opener(a);
     a->state = MM_AUDIO_STOPPED;
     pthread_cond_signal(&a->cv);
-    while (a->busy) pthread_cond_wait(&a->idle, &a->mu);
+    wait_idle(a);
     a->state = MM_AUDIO_STOPPED;
     a->paused = 0;
     a->cmd = CMD_STOP;
@@ -474,7 +583,7 @@ int mm_audio_seek(mm_audio *a, double seconds)
         if (a->dec->total_frames > 0 && f > a->dec->total_frames) f = a->dec->total_frames;
         if (a->state == MM_AUDIO_PLAYING) a->seek_to = f;
         else {
-            while (a->busy) pthread_cond_wait(&a->idle, &a->mu);
+            wait_idle(a);
             a->dec->seek(a->dec, f); a->base = f; a->frames_played = 0;
         }
         r = 0;
